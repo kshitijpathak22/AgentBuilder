@@ -376,10 +376,29 @@ const PracticeHistory = () => {
                         <label>Industry</label>
                         <span>{sessionDetail.industry || 'Not specified'}</span>
                       </div>
-                      <div className="detail-item">
-                        <label>Company Size</label>
-                        <span>{sessionDetail.company_size || 'Not specified'}</span>
-                      </div>
+                      {sessionDetail.brief ? (
+                        <>
+                          <div className="detail-item">
+                            <label>You were</label>
+                            <span>{sessionDetail.brief.persona?.user_role || 'Not specified'}</span>
+                          </div>
+                          <div className="detail-item">
+                            <label>Situation</label>
+                            <span>{sessionDetail.brief.situation}</span>
+                          </div>
+                          {sessionDetail.brief.objective && (
+                            <div className="detail-item">
+                              <label>Your goal</label>
+                              <span>{sessionDetail.brief.objective}</span>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="detail-item">
+                          <label>Company Size</label>
+                          <span>{sessionDetail.company_size || 'Not specified'}</span>
+                        </div>
+                      )}
                       <div className="detail-item">
                         <label>Total Practice Time</label>
                         <span>{formatDuration(sessionDetail.total_practice_time)}</span>

@@ -1,5 +1,5 @@
 """
-Email-based JWT Authentication for Sales Coach API.
+Email-based JWT Authentication for KCoach API.
 Authorization source is abstracted via an AllowedUsersStore interface.
 Supports RBAC with roles: "user", "admin", "developer".
 """

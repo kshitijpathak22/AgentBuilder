@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
+from api.conversation_brief import ConversationBrief
 from api.core.auth import User, get_current_user
 from api.core.database import IntegrityError, init_database, is_unique_violation
 from api.repositories.session_repository import SessionRepository
@@ -52,6 +53,7 @@ class PracticeSessionRequest(BaseModel):
     total_practice_time: Optional[int] = Field(None, ge=0)
     document_alignment: Optional[float] = Field(None, ge=0.0, le=100.0)
     average_score: Optional[float] = Field(None, ge=0.0, le=100.0)
+    brief: Optional[ConversationBrief] = None
 
 
 class EvaluationResultRequest(BaseModel):
@@ -93,6 +95,7 @@ class SessionResponse(BaseModel):
     total_practice_time: Optional[int] = None
     document_alignment: Optional[float] = None
     average_score: Optional[float] = None
+    brief: Optional[Dict[str, Any]] = None
     evaluation: Optional[Dict[str, Any]] = None
 
 
@@ -200,6 +203,7 @@ def save_practice_session(
             scenario_type=session.scenario_type,
             business_context=session.business_context,
             response_language=session.response_language,
+            brief=session.brief.model_dump() if session.brief else None,
         )
         logger.info("Practice session saved: %s", session.session_id)
         return StatusResponse(status="success", session_id=session.session_id)

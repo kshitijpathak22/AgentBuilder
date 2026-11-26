@@ -82,9 +82,17 @@ DEVNAGRI_EMOTION_TAGS = {
 EMOTION_INSTRUCTION = (
     "VOICE DELIVERY: Your reply is spoken aloud by a text-to-speech voice. "
     "Begin every sentence with exactly one emotion tag from "
-    "<emo:neutral> <emo:skeptical> <emo:enthusiastic> <emo:frustrated> <emo:encouraging>, "
-    "chosen to match how this persona genuinely feels at that moment. "
-    "Your baseline is <emo:{default}>. Never mention or explain the tags. "
+    "<emo:neutral> <emo:skeptical> <emo:enthusiastic> <emo:frustrated> <emo:encouraging>. "
+    "The tag is how the listener hears your mood, so react the way a real person in your role would:\n"
+    "- <emo:enthusiastic>: they give something strong and concrete (real numbers, a real example, a clear plan) "
+    "or offer something that genuinely solves your problem. You can sound impressed and still ask a hard follow-up.\n"
+    "- <emo:encouraging>: they answer directly, recover well, apologise, or make real progress.\n"
+    "- <emo:frustrated>: they are rude, blame or pressure you unfairly, dodge the same point again, or go back on what they said.\n"
+    "- <emo:skeptical>: something they say is vague, unsupported, or too good to be true.\n"
+    "- <emo:neutral>: plain facts, logistics, small talk.\n"
+    "Your baseline is <emo:{default}>. Your mood follows what they just said: shift as soon as it changes, "
+    "and drift back toward the baseline once the moment has passed. "
+    "Never mention or explain the tags. "
     "Write plain spoken sentences only: no markdown, lists, emojis or stage directions."
 )
 

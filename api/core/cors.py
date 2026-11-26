@@ -1,5 +1,5 @@
 """
-Centralized CORS configuration for Sales Coach API
+Centralized CORS configuration for KCoach API
 Single source of truth for CORS middleware settings.
 Uses config-driven origins - NEVER uses wildcard "*" with credentials.
 """

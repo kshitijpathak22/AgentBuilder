@@ -1,0 +1,71 @@
+/* Persona cards and form, and the situation fields on the setup page */
+.setup-step { margin-bottom: 2rem; }
+.setup-step > h3 { font-size: 1rem; font-weight: 600; color: var(--text-primary); margin: 0 0 0.25rem; }
+.setup-step > .section-subtitle { margin: 0 0 1rem; }
+
+.persona-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 1rem; }
+.persona-card {
+  position: relative; display: flex; flex-direction: column; min-height: 138px; min-width: 0;
+  background: var(--bg-card); border: 1px solid var(--border-default); border-radius: 10px;
+}
+.persona-card.selected { border-color: var(--accent-primary); box-shadow: 0 0 0 1px var(--accent-primary); }
+.persona-card-main {
+  flex: 1; display: flex; flex-direction: column; gap: 0.25rem; padding: 1rem 1rem 0.5rem; text-align: left;
+  background: none; border: none; border-radius: 10px; color: inherit; font: inherit; cursor: pointer; min-width: 0;
+}
+.persona-card-main strong { font-size: 0.95rem; color: var(--text-primary); overflow-wrap: anywhere; }
+.persona-card-main span { font-size: 0.8rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.persona-card-actions { display: flex; gap: 0.25rem; padding: 0 0.5rem 0.5rem; }
+.persona-card-actions button {
+  background: none; border: none; border-radius: 6px; padding: 0.35rem 0.5rem; font-size: 0.78rem;
+  color: var(--text-muted); cursor: pointer;
+}
+.persona-card-actions button:hover { color: var(--text-primary); background: var(--bg-input); }
+.persona-card.create {
+  align-items: center; justify-content: center; gap: 0.35rem; padding: 1rem; border-style: dashed;
+  border-color: var(--border-strong); color: var(--text-secondary); font: inherit; font-size: 0.875rem; font-weight: 500; cursor: pointer;
+}
+.persona-card.create:hover { border-color: var(--accent-primary); color: var(--text-primary); }
+.persona-card.create b { font-size: 1.4rem; line-height: 1; font-weight: 400; }
+.persona-card-main:focus-visible, .persona-card-actions button:focus-visible, .persona-card.create:focus-visible,
+.starter-chip:focus-visible, .persona-icon-btn:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+
+.situation-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+.situation-grid .wide, .persona-dialog-body .wide { grid-column: 1 / -1; }
+.starter-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+.starter-chip {
+  padding: 0.35rem 0.75rem; border-radius: 9999px; border: 1px solid var(--border-default); background: var(--bg-card);
+  color: var(--text-secondary); font: inherit; font-size: 0.8rem; cursor: pointer;
+}
+.starter-chip:hover { border-color: var(--accent-primary); color: var(--text-primary); }
+
+.persona-field { display: flex; flex-direction: column; gap: 0.4rem; min-width: 0; }
+.persona-field > span { font-size: 0.85rem; font-weight: 500; color: var(--text-primary); }
+.persona-field em { color: var(--error); font-style: normal; }
+.persona-field input, .persona-field select, .persona-field textarea {
+  width: 100%; box-sizing: border-box; padding: 0.6rem 0.8rem; border: 1px solid var(--border-default); border-radius: 6px;
+  background: var(--bg-input); color: var(--text-primary); font: inherit; font-size: 0.875rem;
+}
+.persona-field textarea { resize: vertical; min-height: 3.4rem; }
+.persona-field input:focus, .persona-field select:focus, .persona-field textarea:focus {
+  outline: 2px solid var(--accent-primary); outline-offset: 0; border-color: transparent;
+}
+
+.persona-dialog {
+  width: min(720px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 0; margin: auto; overflow: hidden;
+  border: 1px solid var(--border-default); border-radius: 12px; color: var(--text-primary);
+  background: linear-gradient(var(--bg-card), var(--bg-card)), var(--bg-root); /* cards are translucent in the dark theme */
+}
+.persona-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+.persona-dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 48px); }
+.persona-dialog-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; padding: 1.25rem 1.5rem 1rem; }
+.persona-dialog-header h2 { margin: 0 0 0.25rem; font-size: 1.15rem; color: var(--text-primary); }
+.persona-dialog-header p { margin: 0; font-size: 0.85rem; color: var(--text-muted); }
+.persona-icon-btn { background: none; border: none; border-radius: 6px; padding: 0.35rem 0.55rem; font-size: 1rem; color: var(--text-muted); cursor: pointer; }
+.persona-dialog-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; padding: 0.25rem 1.5rem 1.25rem; overflow-y: auto; }
+.persona-dialog .state-panel-error-inline { margin: 0 1.5rem 0.75rem; }
+.persona-dialog-footer { display: flex; justify-content: flex-end; gap: 0.75rem; padding: 1rem 1.5rem; border-top: 1px solid var(--border-default); }
+.persona-dialog-footer .btn { margin: 0; }
+
+@media (max-width: 900px) { .situation-grid { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .persona-dialog-body { grid-template-columns: 1fr; } }

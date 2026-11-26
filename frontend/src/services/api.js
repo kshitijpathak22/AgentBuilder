@@ -1,5 +1,5 @@
 /**
- * SalesCoach API Service Layer
+ * KCoach API Service Layer
  * Complete API client for all backend services
  * 
  * Base URL: http://localhost:2089 (Unified API)
@@ -580,11 +580,11 @@ export async function getRealtimeSession(data) {
 }
 
 /**
- * Analyze sales pitch content
- * @param {string} text - Pitch text to analyze
+ * Get a live coaching hint for the conversation so far
+ * @param {Object|string} payload - Conversation text and context
  * @returns {Promise<Object>} Analysis results
  */
-export async function analyzePitch(payload) {
+export async function analyzeConversation(payload) {
   const body = typeof payload === 'string' ? { text: payload } : payload;
   return apiFetch(`${API_CONFIG.BASE_URL}/ai/analyze`, {
     method: 'POST',
@@ -596,7 +596,7 @@ export async function analyzePitch(payload) {
  * Generate full structured report with scores
  * @param {Object} data - Report request data
  * @param {string} data.persona - Client persona
- * @param {string} data.pitch_deck - Pitch deck content/summary
+ * @param {string} data.pitch_deck - Background material
  * @param {string} data.speech - Speech/conversation text
  * @param {string} [data.industry] - Industry sector
  * @param {string} [data.company_size] - Company size
@@ -614,7 +614,7 @@ export async function generateFullReport(data) {
  * @param {Object} data - Request payload
  * @param {string} [data.persona] - Client persona
  * @param {string} [data.counterpart_persona] - Counterpart persona
- * @param {string} [data.pitch_deck] - Doc context / pitch deck
+ * @param {string} [data.pitch_deck] - Background material
  * @param {string} [data.doc_context] - Doc context
  * @param {string} [data.speech] - Conversation transcript
  * @param {string} [data.transcript] - Conversation transcript
@@ -652,6 +652,45 @@ export async function translateReport(report, targetLanguage) {
  */
 export async function getLearningRecommendations() {
   return apiFetch(`${API_CONFIG.BASE_URL}/ai/learning-recommendations`);
+}
+
+/**
+ * Work out how the counterpart would behave, from the user's persona and situation.
+ * @param {Object} data - { brief, difficulty_level }
+ * @returns {Promise<{playbook: Object|null}>} null when preparation was not possible (the session still works)
+ */
+export async function prepareConversation(data) {
+  return apiFetch(`${API_CONFIG.BASE_URL}/ai/prepare-conversation`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+// ==================== PERSONAS API (/personas/*) ====================
+
+/** The current user's own personas, most recently changed first. */
+export async function getPersonas() {
+  return apiFetch(`${API_CONFIG.BASE_URL}/personas`);
+}
+
+/** Templates that pre-fill the persona form. */
+export async function getPersonaTemplates() {
+  return apiFetch(`${API_CONFIG.BASE_URL}/personas/templates`);
+}
+
+export async function createPersona(profile) {
+  return apiFetch(`${API_CONFIG.BASE_URL}/personas`, { method: 'POST', body: JSON.stringify(profile) });
+}
+
+export async function updatePersona(personaId, profile) {
+  return apiFetch(`${API_CONFIG.BASE_URL}/personas/${encodeURIComponent(personaId)}`, {
+    method: 'PUT',
+    body: JSON.stringify(profile),
+  });
+}
+
+export async function deletePersona(personaId) {
+  return apiFetch(`${API_CONFIG.BASE_URL}/personas/${encodeURIComponent(personaId)}`, { method: 'DELETE' });
 }
 
 // ==================== DOCUMENT PROCESSING API (/documents/*) ====================
@@ -749,24 +788,12 @@ export async function analyzeDocumentStructure(content) {
 }
 
 /**
- * Extract sales-relevant content from document
+ * Create a summary and pre-read of document content
  * @param {string} content - Document content string
- * @returns {Promise<Object>} Sales content analysis
+ * @returns {Promise<Object>} summary and pre_read
  */
-export async function extractSalesContent(content) {
-  return apiFetch(`${API_CONFIG.BASE_URL}/documents/analyze/sales-content`, {
-    method: 'POST',
-    body: JSON.stringify({ content }),
-  });
-}
-
-/**
- * Create sales-focused summary of document
- * @param {string} content - Document content string
- * @returns {Promise<Object>} Sales summary
- */
-export async function createSalesSummary(content) {
-  return apiFetch(`${API_CONFIG.BASE_URL}/documents/analyze/sales-summary`, {
+export async function createSummary(content) {
+  return apiFetch(`${API_CONFIG.BASE_URL}/documents/analyze/summary`, {
     method: 'POST',
     body: JSON.stringify({ content }),
   });
@@ -1063,11 +1090,19 @@ export default {
 
   // AI API
   simulateClient,
-  analyzePitch,
+  analyzeConversation,
   generateFullReport,
   translateReport,
   getSampleBetterResponses,
   getLearningRecommendations,
+  prepareConversation,
+
+  // Personas API
+  getPersonas,
+  getPersonaTemplates,
+  createPersona,
+  updatePersona,
+  deletePersona,
 
   // Document API
   uploadSingleDocument,
@@ -1076,8 +1111,7 @@ export default {
   extractPptxText,
   extractDocxText,
   analyzeDocumentStructure,
-  extractSalesContent,
-  createSalesSummary,
+  createSummary,
   combineDocuments,
   processFullDocument,
 };

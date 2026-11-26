@@ -212,4 +212,4 @@ class DocumentProcessor:
 
 if __name__ == "__main__":
     processor = DocumentProcessor()
-    print("Document processor ready for use with sales coaching system.")
+    print("Document processor ready for use with KCoach.")

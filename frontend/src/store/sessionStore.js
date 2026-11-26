@@ -66,7 +66,7 @@ const useSessionStore = create(
       }))
     }),
     {
-      name: 'salescoach-session-storage',
+      name: 'kcoach-session-storage',
       // Only persist these fields
       partialize: (state) => ({ 
         currentSession: state.currentSession,

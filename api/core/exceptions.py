@@ -1,5 +1,5 @@
 """
-Global Exception Handlers for Sales Coach API
+Global Exception Handlers for KCoach API
 Provides consistent error responses across all endpoints.
 """
 from fastapi import Request, status

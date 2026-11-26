@@ -1,5 +1,5 @@
 """
-Centralized Configuration for Sales Coach API
+Centralized Configuration for KCoach API
 Single source of truth for all settings, loaded from environment variables.
 """
 import os

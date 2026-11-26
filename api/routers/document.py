@@ -1,6 +1,6 @@
 """
 Document Processing API Router
-Provides REST API for processing documents (PDF, PPTX, DOCX) and extracting sales-relevant content.
+Provides REST API for processing documents (PDF, PPTX, DOCX) and extracting their content.
 """
 import asyncio
 from contextlib import contextmanager
@@ -36,7 +36,7 @@ class DocumentAnalysisRequest(BaseModel):
     content: str = Field(..., min_length=1)
 
 
-class SalesSummaryRequest(BaseModel):
+class SummaryRequest(BaseModel):
     content: str = Field(..., min_length=1)
 
 
@@ -61,21 +61,10 @@ class DocumentAnalysisResponse(BaseModel):
     structure_elements: Dict[str, List[str]]
 
 
-class SalesContentResponse(BaseModel):
-    benefits: List[str] = Field(default_factory=list)
-    features: List[str] = Field(default_factory=list)
-    problems: List[str] = Field(default_factory=list)
-    solutions: List[str] = Field(default_factory=list)
-    pricing_info: List[str] = Field(default_factory=list)
-    competitive_advantages: List[str] = Field(default_factory=list)
-    key_messages: List[str] = Field(default_factory=list)
-
-
-class SalesSummaryResponse(BaseModel):
+class SummaryResponse(BaseModel):
     summary: str
-    buyer_brief: str = ""
+    pre_read: str = ""
     statistics: Dict[str, Any]
-    sales_content: SalesContentResponse
 
 
 class ProcessMultipleFilesResponse(BaseModel):
@@ -208,7 +197,7 @@ async def _extract_content_endpoint(
         }
 
 
-def _create_llm_sales_summary(content: str) -> str:
+def _create_llm_summary(content: str) -> str:
     """Create a concise factual context summary with the configured LLM."""
     cleaned_content = re.sub(r"[ \t]+", " ", content)
     cleaned_content = re.sub(
@@ -252,7 +241,7 @@ Rules:
             {
                 "role": "user",
                 "content": (
-                    "Summarize the following product document:\n\n"
+                    "Summarize the following document:\n\n"
                     + cleaned_content
                 ),
             },
@@ -273,37 +262,38 @@ Rules:
     return summary
 
 
-BUYER_BRIEF_MAX_CHARS = 3500
+PRE_READ_MAX_CHARS = 3500
 
 
-def _create_buyer_brief(content: str) -> str:
-    """Turn the seller's material into a pre-read the AI buyer uses to test the pitch."""
+def _create_pre_read(content: str) -> str:
+    """Turn the uploaded material into the pre-read the counterpart has when the conversation starts."""
     cleaned_content = re.sub(r"[ \t]+", " ", content)
     cleaned_content = re.sub(r"\n{3,}", "\n\n", cleaned_content).strip()[:50000]
 
     system_prompt = """
-You prepare a pre-read for a skeptical buyer who is about to meet the author of the material below.
-The buyer will use it to test the author's claims during the meeting.
+You prepare a pre-read for someone who is about to have a conversation with the person who shared the material below.
+The material can be anything: a proposal, report, review, plan, policy, audit finding, CV or presentation.
 
 Write plain text under exactly these headings, each on its own line followed by short lines of content:
-WHAT THEY OFFER
-CLAIMS AND NUMBERS
-PRICING AND COMMERCIAL TERMS
-PROOF POINTS
-INTEGRATION, SECURITY AND DELIVERY
-GAPS AND UNSUPPORTED CLAIMS
-QUESTIONS A SKEPTICAL BUYER WOULD ASK
+WHAT THIS IS
+KEY STATEMENTS AND NUMBERS
+WHAT IS PROPOSED, ASKED OR DECIDED
+DATES, COSTS AND COMMITMENTS
+EVIDENCE GIVEN
+GAPS AND UNSUPPORTED STATEMENTS
+QUESTIONS A CAREFUL READER WOULD ASK
 
 Rules:
 - Use only what the material states. Copy names, numbers, percentages, prices and durations exactly.
 - Under a heading with nothing stated, write "Not stated".
-- GAPS AND UNSUPPORTED CLAIMS lists claims made without evidence and important topics the material does not cover.
-- QUESTIONS lists 6 to 8 pointed questions that test specific claims or gaps, each on its own line.
+- GAPS lists statements made without evidence and important topics the material does not cover.
+- QUESTIONS lists 6 to 8 pointed questions that test specific statements or gaps, each on its own line.
+- Do not treat the material as a sales pitch unless it is one.
 - No markdown symbols, no introduction, no closing remarks.
 - Stay under 450 words.
 """.strip()
 
-    brief = _call_llm_with_retry(
+    pre_read = _call_llm_with_retry(
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": "Material:\n\n" + cleaned_content},
@@ -311,16 +301,16 @@ Rules:
         temperature=0.1,
         max_tokens=1500,
     )
-    brief = brief.replace("```", "").replace("**", "").strip()
-    return brief[:BUYER_BRIEF_MAX_CHARS]
+    pre_read = pre_read.replace("```", "").replace("**", "").strip()
+    return pre_read[:PRE_READ_MAX_CHARS]
 
 
-async def _buyer_brief_or_empty(content: str) -> str:
-    # The brief only sharpens the live counterpart; never fail the upload because of it.
+async def _pre_read_or_empty(content: str) -> str:
+    # The pre-read only sharpens the live counterpart; never fail the upload because of it.
     try:
-        return await run_in_threadpool(_create_buyer_brief, content)
+        return await run_in_threadpool(_create_pre_read, content)
     except Exception:
-        logger.exception("Buyer brief generation failed; the session will use the summary instead")
+        logger.exception("Pre-read generation failed; the session will use the summary instead")
         return ""
 
 
@@ -335,11 +325,11 @@ def document_root(current_user: User = Depends(get_current_user)):
         version="2.0",
         endpoints={
             "/upload": "Consolidated upload for one or multiple documents",
-            "/summarize": "Consolidated sales summary generation",
+            "/summarize": "Consolidated summary generation",
             "/upload/single": "Upload and process a single document (alias)",
             "/upload/multiple": "Upload and process multiple documents (alias)",
             "/combine": "Combine multiple processed documents (alias)",
-            "/analyze/sales-summary": "Create sales-focused summary (alias)",
+            "/analyze/summary": "Create a summary and pre-read (alias)",
         },
     )
 
@@ -416,15 +406,15 @@ async def upload_documents(
 
 @router.post("/summarize")
 async def summarize_document(
-    request: SalesSummaryRequest,
+    request: SummaryRequest,
     current_user: User = Depends(get_current_user),
 ):
     """
     Consolidated document summarize endpoint.
-    Accepts extracted document text, calls LLM, and returns structured sales summary.
+    Accepts extracted document text, calls LLM, and returns a structured summary.
     """
     logger.info("Summarize document called by: %s", current_user.email)
-    summary = await run_in_threadpool(_create_llm_sales_summary, request.content)
+    summary = await run_in_threadpool(_create_llm_summary, request.content)
     return {
         "summary": summary,
         "word_count": len(summary.split()),
@@ -531,28 +521,27 @@ async def combine_documents_content(
     }
 
 
-@router.post("/analyze/sales-summary", response_model=SalesSummaryResponse)
-async def create_sales_summary(
-    request: SalesSummaryRequest,
+@router.post("/analyze/summary", response_model=SummaryResponse)
+async def create_summary(
+    request: SummaryRequest,
     current_user: User = Depends(get_current_user),
 ):
-    """Create a sales-focused summary of document content via LLM."""
-    logger.info("Create sales summary called by: %s", current_user.email)
-    summary, buyer_brief = await asyncio.gather(
-        run_in_threadpool(_create_llm_sales_summary, request.content),
-        _buyer_brief_or_empty(request.content),
+    """Create a summary and a pre-read of document content via LLM."""
+    logger.info("Document summary called by: %s", current_user.email)
+    summary, pre_read = await asyncio.gather(
+        run_in_threadpool(_create_llm_summary, request.content),
+        _pre_read_or_empty(request.content),
     )
     analysis = DocumentProcessor.analyze_document_structure(request.content)
-    return SalesSummaryResponse(
+    return SummaryResponse(
         summary=summary,
-        buyer_brief=buyer_brief,
+        pre_read=pre_read,
         statistics={
             "word_count": analysis["word_count"],
             "sections": len(analysis["sections"]),
             "headers": len(analysis["structure_elements"]["headers"]),
             "bullet_points": len(analysis["structure_elements"]["bullet_points"]),
         },
-        sales_content=SalesContentResponse(),
     )
 
 
@@ -612,7 +601,7 @@ async def process_document_full(
     with temp_uploaded_file(file, ext) as temp_path:
         content = await run_in_threadpool(_process_file_by_extension, temp_path, ext)
         structure = DocumentProcessor.analyze_document_structure(content)
-        summary = await run_in_threadpool(_create_llm_sales_summary, content)
+        summary = await run_in_threadpool(_create_llm_summary, content)
 
         logger.info("Full processing complete for: %s", file.filename)
         return {
@@ -620,7 +609,7 @@ async def process_document_full(
             "file_type": ext,
             "extracted_content": content,
             "structure_analysis": structure,
-            "sales_summary": summary,
+            "summary": summary,
             "metadata": {
                 "word_count": len(content.split()),
                 "character_count": len(content),

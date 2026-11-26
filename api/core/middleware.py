@@ -1,5 +1,5 @@
 """
-Middleware for Sales Coach API
+Middleware for KCoach API
 Includes rate limiting, request ID tracking, and security headers.
 """
 import time

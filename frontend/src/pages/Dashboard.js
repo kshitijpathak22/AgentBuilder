@@ -17,14 +17,23 @@ const Dashboard = () => {
     mutationFn: async () => {
       const sessionId = crypto.randomUUID();
       const timestamp = new Date().toISOString();
+      const sampleBrief = {
+        persona: {
+          name: 'Dev', role: 'Senior Associate', relationship: 'my direct report', user_role: 'their manager',
+        },
+        situation: 'Two client drafts reached me after the deadline and I need to raise it.',
+        objective: 'Agree a plan that fixes the delays and keeps them motivated.',
+        service_line: 'Consulting',
+      };
 
       const sessionData = {
         session_id: sessionId,
         timestamp,
         difficulty_level: 'Medium',
-        client_persona: 'CTO - Chief Technology Officer',
-        industry: 'Technology / SaaS',
-        company_size: 'Mid-market (500-999 employees)',
+        client_persona: 'Dev (Senior Associate)',
+        business_context: 'Consulting',
+        scenario_type: sampleBrief.situation,
+        brief: sampleBrief,
         document_alignment: null,
         average_score: null,
       };
@@ -34,43 +43,26 @@ const Dashboard = () => {
 
       // Send sample conversation data to the backend for AI evaluation
       const evalPayload = {
-        persona: 'CTO - Chief Technology Officer',
-        pitch_deck: 'Cloud-based enterprise analytics platform with real-time dashboards, AI-powered insights, and seamless integration with existing data warehouses. Pricing starts at $2,500/month for up to 50 users. Key differentiators: sub-second query performance, SOC 2 Type II certified, 99.99% uptime SLA.',
-        speech: `Sales Rep: Good morning, thanks for taking the time to meet today. I know your team is evaluating analytics solutions, so I wanted to walk you through how our platform can help.
+        persona: 'Dev (Senior Associate)',
+        pitch_deck: '',
+        speech: `User: Dev, thanks for making time. I want to talk about the last two client drafts, because both reached me after the deadline and I would like to understand what happened.
 
-CTO: Yes, we've been looking at a few options. Our current setup is a mess — we have data sitting in three different warehouses and our BI team spends more time wrangling than analyzing.
+Dev: I was covering for Meera as well. I did what I could.
 
-Sales Rep: That's actually the number one reason companies switch to us. Our platform connects to all major data warehouses — Snowflake, BigQuery, Redshift — and gives you a unified view in under an hour of setup. One of our customers, a fintech firm about your size, cut their reporting time from two weeks to same-day after deploying.
+User: I did not realise you still had her files. That was mine to fix. Help me understand where the time went on the second draft.
 
-CTO: Interesting. How do you handle data security? We're SOC 2 and have some pretty strict compliance requirements around PII.
+Dev: Honestly, the data from the client came in on the Thursday. I did not want to bother you with it.
 
-Sales Rep: Absolutely. We're SOC 2 Type II certified ourselves, and we offer role-based access controls, column-level masking for PII, and full audit logging. All data is encrypted at rest and in transit.
+User: I would rather know on the day. If that happens again, can you message me so we can move the deadline or find help?
 
-CTO: What about performance? Our largest table has about 2 billion rows.
+Dev: I can do that. I was worried it would look like I was not coping.
 
-Sales Rep: Our query engine is designed for that scale. We use a combination of in-memory processing and intelligent pre-aggregation. Typical dashboard loads are under a second even on billion-row datasets. I can set up a proof of concept on your own data so you can see the performance firsthand.
+User: Asking early is what I would expect from someone ready to manage. I will move Meera's file to Arjun today. Can you send me a draft two days before each deadline for the next month?
 
-CTO: And pricing? We've been burned before by vendors that start cheap and then jack up the price at renewal.
+Dev: Two days is tight with the tax review, but yes, if the file really moves.
 
-Sales Rep: Completely understand that concern. Our pricing is transparent — $2,500 per month for up to 50 users, flat. No hidden fees, no per-query charges, and we lock in your rate for two years. If you need more users, it's a predictable tiered model, not a surprise.
-
-CTO: Hmm. What about vendor lock-in? If we decide to move off your platform, how painful is that?
-
-Sales Rep: That's a fair question. All your dashboards and reports can be exported as standard SQL or Python notebooks. Your data never leaves your warehouse — we connect to it, we don't store it. So migrating away is straightforward.
-
-CTO: I'd like to think about this. Can you send over the SOC 2 documentation and a pricing breakdown?
-
-Sales Rep: Of course, I'll have that in your inbox by end of day. When would be a good time to follow up? Maybe we can schedule that proof of concept for next week?
-
-CTO: Let me check with my team and I'll get back to you.
-
-Sales Rep: Sounds great. One last thing — if it helps, I can also connect you with that fintech customer I mentioned. They were in a similar situation and would be happy to share their experience.
-
-CTO: That could be useful. Send me their contact too.
-
-Sales Rep: Will do. Thanks again for your time, I'll follow up with everything we discussed.`,
-        industry: 'Technology / SaaS',
-        company_size: 'Mid-market (500-999 employees)'
+User: It will. Let us check in every Monday for ten minutes and see how it is going.`,
+        brief: sampleBrief
       };
 
       const [reportResult, betterResponsesResult] = await Promise.all([
@@ -280,7 +272,7 @@ Sales Rep: Will do. Thanks again for your time, I'll follow up with everything w
           onClick={() => navigate('/setup')}
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-          Start Sessio
+          Start Session
         </button>
          <button
           className="btn btn-primary"

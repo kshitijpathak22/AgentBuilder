@@ -9,7 +9,7 @@ import {
   saveConversationOnExit,
   saveEvaluation,
   updateSessionScore,
-  analyzePitch,
+  analyzeConversation,
   ApiError
 } from '../services/api';
 import useSessionStore from '../store/sessionStore';
@@ -255,11 +255,11 @@ const ActiveSession = () => {
   const browserRecognitionRef = useRef(null);
   const connectionTimeoutRef = useRef(null);
   const difficulty = sessionData?.difficulty_level || 'Medium';
-  const clientRole = sessionData?.client_persona
-    ? sessionData.client_persona.split('-')[0].trim()
-    : 'Client';
+  const brief = sessionData?.brief || null;
+  const clientRole = brief?.persona?.name
+    || (sessionData?.client_persona ? sessionData.client_persona.split('-')[0].trim() : 'Counterpart');
 
-  const avatarGender = voiceGender || ((difficulty === 'Medium' || difficulty === 'Expert') ? 'female' : 'male');
+  const avatarGender = voiceGender || brief?.persona?.voice_gender || ((difficulty === 'Medium' || difficulty === 'Expert') ? 'female' : 'male');
   const avatarClips = AVATAR_CLIPS[avatarGender] || AVATAR_CLIPS.male;
   // Played from memory once fully downloaded (usually already done on the setup page).
   const talkClipSource = useClipSource(avatarClips.talk);
@@ -757,26 +757,12 @@ const ActiveSession = () => {
 
   const requestAssistantResponse = ({ opener = false } = {}) => {
     if (opener) {
-      let openerText = 'Greet the participant warmly in one short sentence and ask them what topic, scenario, or approach we are discussing today. Keep it brief and conversational.';
-      const scenario = sessionData?.scenario_type;
-      if (scenario === 'Consulting Engagements') {
-        openerText = 'Open the consulting meeting concisely. Ask the consultant to synthesize their diagnostic findings or strategic recommendations.';
-      } else if (scenario === 'Stakeholder Management & Alignment') {
-        openerText = 'Open the stakeholder meeting professionally. State that your calendar is tight and ask how this initiative impacts your team and priorities.';
-      } else if (scenario === 'Executive Presence & C-Suite Briefings') {
-        openerText = 'Greet the speaker concisely as an executive decision maker and ask for the bottom-line executive briefing.';
-      } else if (scenario === 'Leadership Conversations & Team Coaching') {
-        openerText = 'Open the conversation warmly. Ask what key challenge or team priority we should focus on today.';
-      } else if (scenario === 'Difficult Performance Discussions & Career Reviews') {
-        openerText = 'Open the review session professionally and acknowledge that you are ready to discuss recent progress and goals.';
-      } else if (scenario === 'Sales & Commercial Pitches') {
-        openerText = 'Greet the salesperson warmly in one short sentence and ask them what product or service they are pitching today. Keep it brief and conversational — no multi-part questions.';
-      }
       assistantTranscriptRef.current = '';
       setStreamingAssistantText('');
       setIsResponding(true);
       setSessionStatus('Counterpart is opening the session...');
-      sendWs({ type: 'text', text: openerText, opener: true });
+      // The backend writes the opener from the brief; the text here is only a placeholder.
+      sendWs({ type: 'text', text: 'Open the conversation.', opener: true });
       return true;
     }
     return false;
@@ -848,18 +834,19 @@ const ActiveSession = () => {
 
       const storeSnapshot = useSessionStore.getState();
       const docData = storeSnapshot.documentData;
-      // The live counterpart gets the claim-level buyer brief; reports keep using sales_summary.
-      const pitchSummary = docData?.buyer_brief || docData?.sales_summary || docData?.combined_content || '';
+      // The live counterpart gets the detailed pre-read; reports use the summary.
+      const preRead = docData?.pre_read || docData?.summary || docData?.combined_content || '';
 
       const bootstrap = await getRealtimeSession({
         client_type: difficulty,
         client_persona: sessionData?.client_persona || '',
         industry: sessionData?.industry || '',
         company_size: sessionData?.company_size || '',
-        scenario_type: sessionData?.scenario_type || 'Sales & Commercial Pitches',
+        scenario_type: sessionData?.scenario_type || '',
         business_context: sessionData?.business_context || '',
         response_language: sessionData?.response_language || 'auto',
-        pitch_summary: pitchSummary.slice(0, 8000),
+        pitch_summary: preRead.slice(0, 8000),
+        brief,
       });
 
       setPacingConfig(bootstrap.pacing || { min_wpm: 90, max_wpm: 180 });
@@ -963,11 +950,11 @@ const ActiveSession = () => {
     onError: (error) => console.error('Failed to update session score:', error)
   });
 
-  const analyzePitchMutation = useMutation({
-    mutationFn: analyzePitch,
+  const analyzeMutation = useMutation({
+    mutationFn: analyzeConversation,
     onError: (error) => {
       setError(error instanceof ApiError ? error.message : 'Failed to analyze conversation');
-      console.error('Analyze pitch error:', error);
+      console.error('Analyze conversation error:', error);
     }
   });
 
@@ -1000,12 +987,12 @@ const ActiveSession = () => {
     setError(null);
     const storeState = useSessionStore.getState();
     const docData = storeState.documentData;
-    const pitchDeck = docData?.sales_summary || docData?.combined_content || '';
+    const material = docData?.summary || docData?.combined_content || '';
     const speechText = conversation
       .map(msg => `${msg.role === 'user' ? 'User' : clientRole}: ${msg.content}`)
       .join('\n');
 
-    if (!pitchDeck && !speechText) {
+    if (!material && !speechText) {
       setError('Cannot evaluate: No background document or conversation data available. Please upload a document and have a conversation before stopping the session.');
       return;
     }
@@ -1027,13 +1014,14 @@ const ActiveSession = () => {
 
       const evalPayload = {
         persona: sessionData?.client_persona || `${sessionData?.difficulty_level || 'Medium'} level counterpart`,
-        pitch_deck: pitchDeck || 'No background document was provided for this session.',
+        pitch_deck: material || 'No background document was provided for this session.',
         speech: speechText || 'No conversation was recorded during this session.',
         difficulty_level: sessionData?.difficulty_level || 'Medium',
         industry: sessionData?.industry || '',
         company_size: sessionData?.company_size || '',
-        scenario_type: sessionData?.scenario_type || 'Sales & Commercial Pitches',
+        scenario_type: sessionData?.scenario_type || '',
         business_context: sessionData?.business_context || '',
+        brief,
         response_language: 'en' // the evaluation page translates on demand
       };
 
@@ -1154,19 +1142,20 @@ const ActiveSession = () => {
     setError(null);
     const storeState = useSessionStore.getState();
     const docData = storeState.documentData;
-    const pitchSummary = docData?.sales_summary || docData?.combined_content || '';
+    const materialSummary = docData?.summary || docData?.combined_content || '';
     const conversationText = conversation
       .map(msg => `${msg.role === 'user' ? 'You' : clientRole}: ${msg.content}`)
       .join('\n');
-    analyzePitchMutation.mutate({
+    analyzeMutation.mutate({
       text: conversationText,
-      scenario_type: sessionData?.scenario_type || 'Sales & Commercial Pitches',
+      scenario_type: sessionData?.scenario_type || '',
       client_persona: sessionData?.client_persona || '',
       difficulty_level: sessionData?.difficulty_level || 'Medium',
       business_context: sessionData?.business_context || '',
       industry: sessionData?.industry || '',
       response_language: sessionData?.response_language || 'auto',
-      pitch_summary: pitchSummary.slice(0, 8000),
+      pitch_summary: materialSummary.slice(0, 8000),
+      brief,
     }, {
       onSuccess: (response) => {
         const newHint = {
@@ -1392,7 +1381,7 @@ const ActiveSession = () => {
                 disabled={recordingStats.assistantChunks === 0}
                 style={{ marginTop: '8px', width: '100%' }}
               >
-                Download Client Audio
+                Download Counterpart Audio
               </button>
             </details> */}
 
@@ -1564,10 +1553,10 @@ const ActiveSession = () => {
             <button
               className="hint-action-btn"
               onClick={handleGetHint}
-              disabled={analyzePitchMutation.isPending}
+              disabled={analyzeMutation.isPending}
               title="Get AI Hint"
             >
-              {analyzePitchMutation.isPending ? (
+              {analyzeMutation.isPending ? (
                 <span className="loading-spinner-small" />
               ) : (
                 <>
@@ -1600,13 +1589,27 @@ const ActiveSession = () => {
                 <span className="sidebar-info-value">{sessionData?.client_persona || 'N/A'}</span>
               </div>
               <div className="sidebar-info-item">
-                <span className="sidebar-info-label">Industry</span>
-                <span className="sidebar-info-value">{sessionData?.industry || 'N/A'}</span>
+                <span className="sidebar-info-label">You are</span>
+                <span className="sidebar-info-value">{brief?.persona?.user_role || 'N/A'}</span>
               </div>
-              <div className="sidebar-info-item">
-                <span className="sidebar-info-label">Company Size</span>
-                <span className="sidebar-info-value">{sessionData?.company_size || 'N/A'}</span>
-              </div>
+              {brief?.objective && (
+                <div className="sidebar-info-item">
+                  <span className="sidebar-info-label">Your goal</span>
+                  <span className="sidebar-info-value">{brief.objective}</span>
+                </div>
+              )}
+              {sessionData?.business_context && (
+                <div className="sidebar-info-item">
+                  <span className="sidebar-info-label">Service line</span>
+                  <span className="sidebar-info-value">{sessionData.business_context}</span>
+                </div>
+              )}
+              {sessionData?.industry && (
+                <div className="sidebar-info-item">
+                  <span className="sidebar-info-label">Industry</span>
+                  <span className="sidebar-info-value">{sessionData.industry}</span>
+                </div>
+              )}
             </div>
           </div>
         </div>

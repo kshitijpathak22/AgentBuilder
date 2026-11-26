@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   getSessions,
   getRealtimeLanguages,
@@ -8,12 +8,18 @@ import {
   uploadSingleDocument,
   uploadMultipleDocuments,
   combineDocuments,
-  createSalesSummary,
+  createSummary,
+  deletePersona,
+  getPersonas,
+  prepareConversation,
   ApiError
 } from '../services/api';
 import useSessionStore from '../store/sessionStore';
 import { preloadAvatarClips } from '../services/avatarClips';
+import PersonaForm from '../components/PersonaForm';
+import { INDUSTRIES, SERVICE_LINES, startersFor } from '../data/situations';
 import '../styles/setup-session.css';
+import '../styles/personas.css';
 
 // Regional Indian languages (other than Hindi) are hidden for now; the backend still supports them.
 const SHOW_REGIONAL_LANGUAGES = false;
@@ -69,11 +75,19 @@ const SetupSession = () => {
     refetchOnWindowFocus: false,
   });
   const unavailableLanguages = new Set(languageInfo?.unavailable || []);
-  const [scenarioType, setScenarioType] = useState('Sales & Commercial Pitches');
-  const [businessContext, setBusinessContext] = useState('Consulting');
-  const [persona, setPersona] = useState('CTO - Chief Technology Officer');
-  const [industry, setIndustry] = useState('Technology / SaaS');
-  const [companySize, setCompanySize] = useState('Mid-market (500-999 employees)');
+  const queryClient = useQueryClient();
+  const { data: personas, isError: personasFailed } = useQuery({
+    queryKey: ['personas'],
+    queryFn: getPersonas,
+    refetchOnWindowFocus: false,
+  });
+  const [selectedPersonaId, setSelectedPersonaId] = useState(null);
+  const selectedPersona = personas?.find(p => p.persona_id === selectedPersonaId) || personas?.[0] || null;
+  const [personaForm, setPersonaForm] = useState(null); // null: closed, {}: new persona, { persona }: editing
+  const [situation, setSituation] = useState('');
+  const [objective, setObjective] = useState('');
+  const [serviceLine, setServiceLine] = useState('');
+  const [industry, setIndustry] = useState('');
   const [responseLanguage, setResponseLanguage] = useState('auto');
   useEffect(() => {
     if (unavailableLanguages.has(responseLanguage)) setResponseLanguage('auto');
@@ -86,6 +100,7 @@ const SetupSession = () => {
   const [uploadError, setUploadError] = useState(null);  
   // Session creation state
   const [sessionError, setSessionError] = useState(null);
+  const [preparing, setPreparing] = useState(false);
   const [comingSoon, setComingSoon] = useState(false);
   const comingSoonTimerRef = useRef(null);
 
@@ -128,7 +143,7 @@ const SetupSession = () => {
   });
 
   const summaryMutation = useMutation({
-    mutationFn: createSalesSummary,
+    mutationFn: createSummary,
     onSuccess: (data) => {
       console.log('Summary successful:', data);
     }
@@ -144,50 +159,50 @@ const SetupSession = () => {
   const difficultyOptions = [
     {
       id: 'Easy',
-      name: 'Friendly Client',
+      name: 'Supportive',
       label: 'EASY',
       labelClass: 'difficulty-badge-easy',
       features: [
-        'Interested buyer',
-        'Basic questions',
-        'Minimal objections',
-        'Perfect for beginners'
+        'Open and friendly',
+        'Simple questions',
+        'One mild concern at most',
+        'Good for a first try'
       ]
     },
     {
       id: 'Medium',
-      name: 'Cautious Buyer',
+      name: 'Cautious',
       label: 'MEDIUM',
       labelClass: 'difficulty-badge-medium',
       features: [
-        'Cautious buyer',
-        'Moderate skepticism',
-        'Probing questions',
-        'Good for intermediate'
+        'Civil but careful',
+        'Realistic concerns',
+        'Asks for examples',
+        'Good for building skill'
       ]
     },
     {
       id: 'Hard',
-      name: 'Skeptical Decision Maker',
+      name: 'Resistant',
       label: 'HARD',
       labelClass: 'difficulty-badge-hard',
       features: [
-        'Skeptical buyer',
-        'Strong objections',
-        'Competitive questions',
-        'Best for experienced'
+        'Guarded or defensive',
+        'Returns to dodged points',
+        'Wants specifics',
+        'For experienced speakers'
       ]
     },
     {
       id: 'Expert',
-      name: 'Adversarial Executive',
+      name: 'Most demanding',
       label: 'EXPERT',
       labelClass: 'difficulty-badge-expert',
       features: [
-        'Highly challenging',
-        'Persistent pushback',
-        'Advanced negotiation',
-        'Requires mastery'
+        'Hides the real concern',
+        'Tests your consistency',
+        'Politics and emotion',
+        'For real mastery'
       ]
     }
   ];
@@ -237,21 +252,21 @@ const SetupSession = () => {
           }
           const combinedContent = combineResult.combined_content || combineResult.content;
       
-          // Step 3: Generate sales summary
+          // Step 3: Generate the summary and pre-read
           const summaryResult = await summaryMutation.mutateAsync(combinedContent);
           if (summaryResult.error) {
             const errorMsg = typeof summaryResult.error === 'object'
               ? JSON.stringify(summaryResult.error)
               : summaryResult.error;
-            throw new Error(`Sales summary generation failed: ${errorMsg}`);
+            throw new Error(`Summary generation failed: ${errorMsg}`);
           }
-          const salesSummary = summaryResult.summary || summaryResult.text;
+          const summary = summaryResult.summary || summaryResult.text;
       
           // Update document data with all processed information
           const docData = {
             combined_content: combinedContent,
-            sales_summary: salesSummary,
-            buyer_brief: summaryResult.buyer_brief || '',
+            summary,
+            pre_read: summaryResult.pre_read || '',
             processed_files: processedFiles,
             files: Array.from(files)
           };
@@ -326,52 +341,69 @@ const SetupSession = () => {
     }
   };
 
-  // Session creation handler using React Query mutation and Zustand store
-  const handleStartSession = () => {
-    if (!persona || !industry || !companySize) {
-      setSessionError('Please fill in all client details (persona, industry, and company size).');
+  const handlePersonaSaved = (saved) => {
+    setSelectedPersonaId(saved.persona_id);
+    setPersonaForm(null);
+    queryClient.invalidateQueries({ queryKey: ['personas'] });
+  };
+
+  const handleDeletePersona = async (target) => {
+    if (!window.confirm(`Delete the persona "${target.profile.name}"? Past sessions with it are kept.`)) return;
+    try {
+      await deletePersona(target.persona_id);
+    } catch (error) {
+      setSessionError(`Could not delete the persona: ${error.message}`);
+    }
+    queryClient.invalidateQueries({ queryKey: ['personas'] });
+  };
+
+  const applyStarter = (starter) => {
+    setSituation(starter.situation);
+    setObjective(starter.objective);
+  };
+
+  // Prepares the counterpart, saves the session, then opens it.
+  const handleStartSession = async () => {
+    if (!selectedPersona) {
+      setSessionError('Create a persona first: who do you want to talk to?');
+      return;
+    }
+    if (!situation.trim()) {
+      setSessionError('Describe what the conversation is about.');
       return;
     }
 
     setSessionError(null);
+    setPreparing(true);
 
-    // Generate session ID
-    const sessionId = crypto.randomUUID();
-    const timestamp = new Date().toISOString();
+    const { profile } = selectedPersona;
+    const brief = { persona: profile, situation, objective, service_line: serviceLine, industry };
+    let playbook = null;
+    try {
+      playbook = (await prepareConversation({ brief, difficulty_level: difficulty })).playbook;
+    } catch (error) {
+      console.warn('Preparing the counterpart failed; starting from the description alone:', error);
+    }
+    setPreparing(false);
 
     const sessionData = {
-      session_id: sessionId,
-      timestamp: timestamp,
+      session_id: crypto.randomUUID(),
+      timestamp: new Date().toISOString(),
       difficulty_level: difficulty,
-      scenario_type: scenarioType,
-      business_context: businessContext,
-      client_persona: persona,
-      industry: industry,
-      company_size: companySize,
+      scenario_type: situation.trim().slice(0, 255),
+      business_context: serviceLine || null,
+      client_persona: profile.name === profile.role ? profile.name : `${profile.name} (${profile.role})`,
+      industry: industry || null,
       response_language: responseLanguage,
       document_alignment: null,
-      average_score: null
+      average_score: null,
+      brief: { ...brief, playbook }
     };
 
-    // Use the create session mutation
     createSessionMutation.mutate(sessionData, {
-      onSuccess: (result) => {
+      onSuccess: () => {
         // Store session data in Zustand store (persisted to localStorage automatically)
-        setSession({
-          session_id: sessionId,
-          timestamp: timestamp,
-          difficulty_level: difficulty,
-          scenario_type: scenarioType,
-          business_context: businessContext,
-          client_persona: persona,
-          industry: industry,
-          company_size: companySize,
-          response_language: responseLanguage,
-          document_alignment: null,
-          average_score: null
-        }, documentDataLocal);
-        
-        // Navigate to active session
+        setSession(sessionData, documentDataLocal);
         navigate('/session');
       },
       onError: (error) => {
@@ -418,8 +450,94 @@ const SetupSession = () => {
         </div>
       )}
 
+      <section className="setup-step" aria-labelledby="setup-who">
+        <h3 id="setup-who">1. Who do you want to talk to?</h3>
+        <p className="section-subtitle">Create anyone: a client, a colleague, your manager, someone you are coaching. Start blank or from a template.</p>
+        {personasFailed && <div className="state-panel-error-inline" role="alert">Your personas could not be loaded. Please refresh the page.</div>}
+        <div className="persona-grid">
+          {(personas || []).map((p) => (
+            <div key={p.persona_id} className={`persona-card ${selectedPersona?.persona_id === p.persona_id ? 'selected' : ''}`}>
+              <button type="button" className="persona-card-main" aria-pressed={selectedPersona?.persona_id === p.persona_id}
+                onClick={() => setSelectedPersonaId(p.persona_id)}>
+                <strong>{p.profile.name}</strong>
+                {p.profile.role !== p.profile.name && <span>{p.profile.role}</span>}
+                <span>They are: {p.profile.relationship}</span>
+                <span>You are: {p.profile.user_role}</span>
+              </button>
+              <div className="persona-card-actions">
+                <button type="button" aria-label={`Edit ${p.profile.name}`} onClick={() => setPersonaForm({ persona: p })}>Edit</button>
+                <button type="button" aria-label={`Delete ${p.profile.name}`} onClick={() => handleDeletePersona(p)}>Delete</button>
+              </div>
+            </div>
+          ))}
+          <button type="button" className="persona-card create" onClick={() => setPersonaForm({})}>
+            <b aria-hidden="true">+</b> Create a persona
+          </button>
+        </div>
+      </section>
+
+      <section className="setup-step" aria-labelledby="setup-what">
+        <h3 id="setup-what">2. What is the conversation about?</h3>
+        <p className="section-subtitle">Use your own words. Your goal stays hidden from the persona and is used to evaluate you.</p>
+        <div className="situation-grid">
+          <label className="persona-field">
+            <span>Your service line</span>
+            <input type="text" list="service-lines" value={serviceLine} maxLength={120} placeholder="Type or choose: Audit, Tax, Cyber…"
+              onChange={(e) => setServiceLine(e.target.value)} />
+            <datalist id="service-lines">{SERVICE_LINES.map((item) => <option key={item} value={item} />)}</datalist>
+          </label>
+          <label className="persona-field">
+            <span>Industry</span>
+            <input type="text" list="industries" value={industry} maxLength={120} placeholder="Type or choose an industry"
+              onChange={(e) => setIndustry(e.target.value)} />
+            <datalist id="industries">{INDUSTRIES.map((item) => <option key={item} value={item} />)}</datalist>
+          </label>
+          <label className="persona-field">
+            <span>Conversation language</span>
+            <select value={responseLanguage} onChange={(e) => setResponseLanguage(e.target.value)}>
+              <option value="auto">Auto (match the speaker's language)</option>
+              <option value="en">English</option>
+              {!unavailableLanguages.has('fr') && <option value="fr">French (Français)</option>}
+              {!unavailableLanguages.has('de') && <option value="de">German (Deutsch)</option>}
+              {!unavailableLanguages.has('es') && <option value="es">Spanish (Español)</option>}
+              {!unavailableLanguages.has('it') && <option value="it">Italian (Italiano)</option>}
+              <option value="hi">Hindi / Hinglish</option>
+              {SHOW_REGIONAL_LANGUAGES && (
+                <>
+                <option value="gu">Gujarati (ગુજરાતી)</option>
+                <option value="mr">Marathi (मराठी)</option>
+                <option value="ta">Tamil (தமிழ்)</option>
+                <option value="te">Telugu (తెలుగు)</option>
+                <option value="bn">Bengali (বাংলা)</option>
+                <option value="kn">Kannada (ಕನ್ನಡ)</option>
+                <option value="ml">Malayalam (മലയാളം)</option>
+                <option value="pa">Punjabi (ਪੰਜਾਬੀ)</option>
+                </>
+              )}
+            </select>
+          </label>
+          <div className="wide">
+            <label className="persona-field">
+              <span>Situation<em aria-hidden="true"> *</em></span>
+              <textarea rows={3} value={situation} maxLength={1500} onChange={(e) => setSituation(e.target.value)}
+                placeholder="What has happened, and why are you talking? For example: the client was told on Friday that we will miss the go-live date." />
+            </label>
+            <div className="starter-row" aria-label="Example situations">
+              {startersFor(serviceLine).map((starter) => (
+                <button key={starter.title} type="button" className="starter-chip" onClick={() => applyStarter(starter)}>{starter.title}</button>
+              ))}
+            </div>
+          </div>
+          <label className="persona-field wide">
+            <span>What do you want to achieve?</span>
+            <textarea rows={2} value={objective} maxLength={500} onChange={(e) => setObjective(e.target.value)}
+              placeholder="Agree a recovery plan and keep their trust" />
+          </label>
+        </div>
+      </section>
+
       <div className="difficulty-section">
-        <h3>Select Difficulty Level</h3>
+        <h3>3. How challenging should they be?</h3>
         {suggestion && !suggestionDismissed && (
           <div role="status" style={{
             display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', margin: '0 0 16px',
@@ -471,107 +589,8 @@ const SetupSession = () => {
         </div>
       </div>
 
-      <div className="client-details-section">
-        <h3>Simulation & Role Configuration</h3>
-        <p className="section-subtitle">Select coaching scenario, business context, persona, and response language.</p>
-        
-        <div className="client-fields-grid">
-          <div className="form-field">
-            <label>Coaching Scenario</label>
-            <select value={scenarioType} onChange={(e) => setScenarioType(e.target.value)}>
-              <option value="Sales & Commercial Pitches">Sales & Commercial Pitches</option>
-              <option value="Consulting Engagements">Consulting Engagements</option>
-              <option value="Stakeholder Management & Alignment">Stakeholder Management & Alignment</option>
-              <option value="Executive Presence & C-Suite Briefings">Executive Presence & C-Suite Briefings</option>
-              <option value="Leadership Conversations & Team Coaching">Leadership Conversations & Team Coaching</option>
-              <option value="Difficult Performance Discussions & Career Reviews">Difficult Performance Discussions & Career Reviews</option>
-            </select>
-          </div>
-          <div className="form-field">
-            <label>Business Context / Service Line</label>
-            <select value={businessContext} onChange={(e) => setBusinessContext(e.target.value)}>
-              <option value="Consulting">Consulting</option>
-              <option value="Advisory">Advisory</option>
-              <option value="Audit">Audit</option>
-              <option value="Tax">Tax</option>
-              <option value="Cyber Security">Cyber Security</option>
-              <option value="Data & AI">Data & AI</option>
-              <option value="Cross-functional / Enterprise">Cross-functional / Enterprise</option>
-            </select>
-          </div>
-          <div className="form-field">
-            <label>Counterpart Persona</label>
-            <select value={persona} onChange={(e) => setPersona(e.target.value)}>
-              <option value="">Select Persona</option>
-              <optgroup label="Leadership, People & Consulting">
-                <option value="Senior Leadership (Senior Partner / Managing Director / Practice Lead)">Senior Leadership (Partner / MD / Practice Lead)</option>
-                <option value="Consulting & Strategy Lead">Consulting & Strategy Lead</option>
-                <option value="PPC Lead (People, Performance & Culture / HR)">PPC Lead (People, Performance & Culture / HR)</option>
-                <option value="L&D Director (Learning & Development)">L&D Director (Learning & Development)</option>
-              </optgroup>
-              <optgroup label="C-Suite & Commercial Roles">
-                <option value="CTO - Chief Technology Officer">CTO - Chief Technology Officer</option>
-                <option value="CFO - Chief Financial Officer">CFO - Chief Financial Officer</option>
-                <option value="CEO - Chief Executive Officer">CEO - Chief Executive Officer</option>
-                <option value="VP of Operations">VP of Operations</option>
-                <option value="Head of Sales">Head of Sales</option>
-                <option value="Procurement Manager">Procurement Manager</option>
-              </optgroup>
-            </select>
-          </div>
-          <div className="form-field">
-            <label>Industry Sector</label>
-            <select value={industry} onChange={(e) => setIndustry(e.target.value)}>
-              <option value="">Select Industry</option>
-              <option value="Technology / SaaS">Technology / SaaS</option>
-              <option value="Financial Services">Financial Services</option>
-              <option value="Healthcare">Healthcare</option>
-              <option value="Manufacturing">Manufacturing</option>
-              <option value="Retail / E-commerce">Retail / E-commerce</option>
-              <option value="Energy & Utilities">Energy & Utilities</option>
-              <option value="Public Sector">Public Sector</option>
-              <option value="Education">Education</option>
-            </select>
-          </div>
-          <div className="form-field">
-            <label>Company Size / Scale</label>
-            <select value={companySize} onChange={(e) => setCompanySize(e.target.value)}>
-              <option value="">Select Scale</option>
-              <option value="Enterprise (1000+ employees)">Enterprise (1000+ employees)</option>
-              <option value="Mid-market (500-999 employees)">Mid-market (500-999 employees)</option>
-              <option value="Small Business (100-499 employees)">Small Business (100-499 employees)</option>
-              <option value="Startup (1-99 employees)">Startup (1-99 employees)</option>
-            </select>
-          </div>
-          <div className="form-field">
-            <label>Response Language</label>
-            <select value={responseLanguage} onChange={(e) => setResponseLanguage(e.target.value)}>
-              <option value="auto">Auto (match the speaker's language)</option>
-              <option value="en">English</option>
-              {!unavailableLanguages.has('fr') && <option value="fr">French (Français)</option>}
-              {!unavailableLanguages.has('de') && <option value="de">German (Deutsch)</option>}
-              {!unavailableLanguages.has('es') && <option value="es">Spanish (Español)</option>}
-              {!unavailableLanguages.has('it') && <option value="it">Italian (Italiano)</option>}
-              <option value="hi">Hindi / Hinglish</option>
-              {SHOW_REGIONAL_LANGUAGES && (
-                <>
-                <option value="gu">Gujarati (ગુજરાતી)</option>
-                <option value="mr">Marathi (मराठी)</option>
-                <option value="ta">Tamil (தமிழ்)</option>
-                <option value="te">Telugu (తెలుగు)</option>
-                <option value="bn">Bengali (বাংলা)</option>
-                <option value="kn">Kannada (ಕನ್ನಡ)</option>
-                <option value="ml">Malayalam (മലയാളം)</option>
-                <option value="pa">Punjabi (ਪੰਜਾਬੀ)</option>
-                </>
-              )}
-            </select>
-          </div>
-        </div>
-      </div>
-
       <div className="upload-section card">
-        <h3>Supporting Material Upload & Analysis</h3>
+        <h3>4. Anything they have read beforehand? (optional)</h3>
         
         {uploadError && (
           <div className="error-message state-panel-error-inline" role="alert">
@@ -651,7 +670,7 @@ const SetupSession = () => {
                 >
                   ✕ Remove document
                 </button>
-                {documentDataLocal?.sales_summary && (
+                {documentDataLocal?.summary && (
                   <details onClick={(e) => e.stopPropagation()} style={{ marginTop: '1rem', width: '100%', textAlign: 'left' }}>
                     <summary style={{ cursor: 'pointer', color: 'var(--accent-primary-hover)', fontSize: '0.875rem' }}>View Report Summary</summary>
                     <div style={{
@@ -664,7 +683,7 @@ const SetupSession = () => {
                       maxHeight: '200px',
                       overflowY: 'auto'
                     }}>
-                      {documentDataLocal.sales_summary}
+                      {documentDataLocal.summary}
                     </div>
                   </details>
                 )}
@@ -705,14 +724,16 @@ const SetupSession = () => {
         <button 
           className="start-session-btn mini-radius" 
           onClick={handleStartSession}
-          disabled={createSessionMutation.isPending || uploadMutation.isPending}
-          aria-disabled={createSessionMutation.isPending || uploadMutation.isPending}
+          disabled={preparing || createSessionMutation.isPending || uploadMutation.isPending}
+          aria-disabled={preparing || createSessionMutation.isPending || uploadMutation.isPending}
         >
-          {createSessionMutation.isPending ? 'Starting Session...' : 'Start Coaching Session'}
+          {preparing ? 'Preparing your counterpart…' : createSessionMutation.isPending ? 'Starting session…' : 'Start session'}
         </button>
       </div>
 
-      
+      {personaForm && (
+        <PersonaForm persona={personaForm.persona || null} onSaved={handlePersonaSaved} onClose={() => setPersonaForm(null)} />
+      )}
     </div>
   );
 };

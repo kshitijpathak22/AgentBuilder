@@ -1,5 +1,5 @@
 """
-Shared Database Module for Sales Coach API.
+Shared Database Module for KCoach.
 
 Provides consistent database access across all routers, including schema initialization and
 backward-compatible migrations. SQLite by default; PostgreSQL when DATABASE_URL is set.
@@ -456,8 +456,8 @@ def init_database() -> None:
                 document_alignment REAL,
                 average_score REAL,
                 scenario_type TEXT
-                    DEFAULT 'Sales & Commercial Pitches',
-                business_context TEXT DEFAULT 'Consulting',
+                    DEFAULT 'Conversation',
+                business_context TEXT DEFAULT 'General',
                 response_language TEXT DEFAULT 'en'
             )
             """
@@ -511,19 +511,27 @@ def init_database() -> None:
             cursor,
             "practice_sessions",
             "scenario_type",
-            "TEXT DEFAULT 'Sales & Commercial Pitches'",
+            "TEXT DEFAULT 'Conversation'",
         )
         _add_column_if_missing(
             cursor,
             "practice_sessions",
             "business_context",
-            "TEXT DEFAULT 'Consulting'",
+            "TEXT DEFAULT 'General'",
         )
         _add_column_if_missing(
             cursor,
             "practice_sessions",
             "response_language",
             "TEXT DEFAULT 'en'",
+        )
+
+        # What the user set up: persona, situation and playbook (JSON).
+        _add_column_if_missing(
+            cursor,
+            "practice_sessions",
+            "brief",
+            "TEXT",
         )
 
         # Backfill nullable values in migrated databases.
@@ -539,7 +547,7 @@ def init_database() -> None:
         cursor.execute(
             """
             UPDATE practice_sessions
-            SET scenario_type = 'Sales & Commercial Pitches'
+            SET scenario_type = 'Conversation'
             WHERE scenario_type IS NULL
                OR TRIM(scenario_type) = ''
             """
@@ -548,7 +556,7 @@ def init_database() -> None:
         cursor.execute(
             """
             UPDATE practice_sessions
-            SET business_context = 'Consulting'
+            SET business_context = 'General'
             WHERE business_context IS NULL
                OR TRIM(business_context) = ''
             """
@@ -746,6 +754,9 @@ def init_database() -> None:
             """
         )
 
+        cursor.execute(_PERSONAS_TABLE)
+        cursor.execute(_PERSONAS_INDEX)
+
         # Drop deprecated tables.
         cursor.execute("DROP TABLE IF EXISTS users")
         cursor.execute("DROP TABLE IF EXISTS rate_limits")
@@ -754,6 +765,18 @@ def init_database() -> None:
 
         logger.info("Database initialized successfully")
 
+
+# Personas created by users (the same SQL works on SQLite and PostgreSQL).
+_PERSONAS_TABLE = """
+    CREATE TABLE IF NOT EXISTS personas (
+        persona_id TEXT PRIMARY KEY,
+        username TEXT NOT NULL,
+        profile_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+"""
+_PERSONAS_INDEX = "CREATE INDEX IF NOT EXISTS idx_personas_username ON personas(username)"
 
 _POSTGRES_SCHEMA = [
     """
@@ -769,8 +792,8 @@ _POSTGRES_SCHEMA = [
         total_practice_time INTEGER,
         document_alignment DOUBLE PRECISION,
         average_score DOUBLE PRECISION,
-        scenario_type TEXT DEFAULT 'Sales & Commercial Pitches',
-        business_context TEXT DEFAULT 'Consulting',
+        scenario_type TEXT DEFAULT 'Conversation',
+        business_context TEXT DEFAULT 'General',
         response_language TEXT DEFAULT 'en'
     )
     """,
@@ -838,6 +861,10 @@ _POSTGRES_SCHEMA = [
     "CREATE INDEX IF NOT EXISTS idx_practice_sessions_username_timestamp ON practice_sessions(username, timestamp)",
     "CREATE INDEX IF NOT EXISTS idx_evaluation_results_session_username ON evaluation_results(session_id, username)",
     "CREATE INDEX IF NOT EXISTS idx_conversation_history_session_username ON conversation_history(session_id, username)",
+    _PERSONAS_TABLE,
+    _PERSONAS_INDEX,
+    # Databases created before personas could be created.
+    "ALTER TABLE practice_sessions ADD COLUMN IF NOT EXISTS brief TEXT",
 ]
 
 

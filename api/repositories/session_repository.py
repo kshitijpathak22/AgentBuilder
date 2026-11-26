@@ -100,6 +100,7 @@ def _row_to_session_with_eval(row: sqlite3.Row | Dict[str, Any]) -> Dict[str, An
         "scenario_type": row["scenario_type"],
         "business_context": row["business_context"],
         "response_language": row["response_language"],
+        "brief": _safe_json_loads(row["brief"]),
     }
     if row["eval_id"] is not None:
         raw_dims = _safe_json_loads(row["eval_dimension_scores"])
@@ -161,9 +162,10 @@ class SessionRepository:
         total_practice_time: Optional[int],
         document_alignment: Optional[float],
         average_score: Optional[float],
-        scenario_type: Optional[str] = "Sales & Commercial Pitches",
-        business_context: Optional[str] = "Consulting",
+        scenario_type: Optional[str] = None,
+        business_context: Optional[str] = None,
         response_language: Optional[str] = "en",
+        brief: Optional[Dict[str, Any]] = None,
     ) -> str:
         """Insert a practice session, returning session_id. Raises api.core.database.IntegrityError on conflict."""
         with db_connection() as conn:
@@ -174,8 +176,8 @@ class SessionRepository:
                     session_id, username, timestamp, difficulty_level, client_persona,
                     industry, company_size, total_practice_time,
                     document_alignment, average_score, scenario_type,
-                    business_context, response_language
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    business_context, response_language, brief
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     session_id,
@@ -188,9 +190,10 @@ class SessionRepository:
                     total_practice_time,
                     document_alignment,
                     average_score,
-                    scenario_type or "Sales & Commercial Pitches",
-                    business_context or "Consulting",
+                    scenario_type or "Conversation",
+                    business_context or "General",
                     response_language or "en",
+                    json.dumps(brief, ensure_ascii=False) if brief else None,
                 ),
             )
             conn.commit()
@@ -269,6 +272,7 @@ class SessionRepository:
                     ps.scenario_type,
                     ps.business_context,
                     ps.response_language,
+                    ps.brief,
                     er.id AS eval_id,
                     er.session_id AS eval_session_id,
                     er.username AS eval_username,
@@ -363,6 +367,7 @@ class SessionRepository:
                     ps.scenario_type,
                     ps.business_context,
                     ps.response_language,
+                    ps.brief,
                     er.id AS eval_id,
                     er.session_id AS eval_session_id,
                     er.username AS eval_username,
@@ -790,6 +795,7 @@ class SessionRepository:
                     ps.scenario_type,
                     ps.business_context,
                     ps.response_language,
+                    ps.brief,
                     er.id AS eval_id,
                     er.session_id AS eval_session_id,
                     er.username AS eval_username,
@@ -807,7 +813,8 @@ class SessionRepository:
                 ORDER BY ps.timestamp DESC LIMIT ?
             """
             cursor.execute(query, (limit,))
-            return [_row_to_session_with_eval(row) for row in cursor.fetchall()]
+            # Personas are private to their creator, so the brief is not part of the admin view.
+            return [{**_row_to_session_with_eval(row), "brief": None} for row in cursor.fetchall()]
 
     def admin_all_evaluations(self, limit: int = 100) -> List[Dict[str, Any]]:
         """Admin-only: Get all evaluation results across all users."""

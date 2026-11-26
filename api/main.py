@@ -38,6 +38,7 @@ from api.routers.db import router as db_router
 from api.routers.document import router as document_router
 from api.routers.ai import router as ai_router
 from api.routers.auth import router as auth_router
+from api.routers.personas import router as personas_router
 from api.routers.realtime import router as realtime_router
 from api.observability.otel_setup import setup_otel
 
@@ -59,7 +60,7 @@ async def lifespan(app: FastAPI):
         otel_enabled,
     )
     logger.info("=" * 60)
-    logger.info("Sales Coach API v2.1.0 starting up...")
+    logger.info("KCoach API v2.1.0 starting up...")
     logger.info("Environment: %s", "production" if IS_PRODUCTION else "development")
 
     # Validate configuration
@@ -100,21 +101,21 @@ async def lifespan(app: FastAPI):
         db_health.get("session_count", "N/A"),
     )
 
-    logger.info("Sales Coach API is ready to accept requests")
+    logger.info("KCoach API is ready to accept requests")
     logger.info("=" * 60)
 
     yield
 
     # ── Shutdown ─────────────────────────────────────────────────
-    logger.info("Sales Coach API shutting down...")
+    logger.info("KCoach API shutting down...")
 
 
 # ── Create FastAPI Application ───────────────────────────────────
 
 app = FastAPI(
-    title="Sales Coach Unified API",
+    title="KCoach API",
     description=(
-        "Combined API for Sales Coach platform: "
+        "API for the KCoach training platform: "
         "Database, Document Processing, AI Services, and Multi-User Auth"
     ),
     version="2.1.0",
@@ -146,10 +147,10 @@ register_exception_handlers(app)
 
 @app.get("/", tags=["root"])
 def root():
-    """Global root endpoint - Sales Coach unified API info."""
+    """Global root endpoint - KCoach API info."""
     logger.info("Root endpoint called")
     return {
-        "message": "Sales Coach Unified API",
+        "message": "KCoach API",
         "version": "2.1.0",
         "status": "running",
         "environment": "production" if IS_PRODUCTION else "development",
@@ -159,6 +160,7 @@ def root():
             "/health": "Health check",
             "/auth/*": "Authentication (login, token refresh, user management)",
             "/db/*": "Database and session management API",
+            "/personas/*": "Personas created by users",
             "/documents/*": "Document processing API",
             "/ai/*": "AI analysis, client simulation, and reporting API",
             "/realtime/*": "Nova Sonic voice session bootstrap API",
@@ -182,7 +184,7 @@ def health_check():
 
     return {
         "status": overall_status,
-        "service": "Sales Coach Unified API",
+        "service": "KCoach API",
         "version": "2.1.0",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "dependencies": {
@@ -204,6 +206,9 @@ app.include_router(document_router)
 
 # AI services router with /ai prefix
 app.include_router(ai_router)
+
+# Personas created by users
+app.include_router(personas_router)
 
 # Realtime / Nova Sonic router (routes register their own full paths)
 app.include_router(realtime_router)

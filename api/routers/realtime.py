@@ -51,6 +51,7 @@ from api.core.config import (
 )
 from api.realtime.audio import b64d, fallback_reply, monotonic_ms, now_ms
 from api.realtime.crt_patch import patch_awscrt_cancelled_future_race
+from api.conversation_brief import ConversationBrief
 from api.realtime.prompts import LANGUAGE_CODE_PATTERN, build_instructions, build_opener_cue
 from api.realtime.session import (
     ChatBedrockNovaSonic,
@@ -120,13 +121,14 @@ class RealtimeSessionRequest(BaseModel):
     industry: str = Field(default="", max_length=255)
     company_size: str = Field(default="", max_length=255)
     pitch_summary: str = Field(default="", max_length=8000)
-    scenario_type: Optional[str] = Field(default="Sales & Commercial Pitches", max_length=255)
+    scenario_type: Optional[str] = Field(default="", max_length=255)
     business_context: Optional[str] = Field(default="", max_length=255)
     response_language: str = Field(
         default="auto",
         pattern=LANGUAGE_CODE_PATTERN,
     )
     voice: Optional[str] = Field(default=None, max_length=50)
+    brief: Optional[ConversationBrief] = None
 
 
 class RealtimeSessionResponse(BaseModel):
@@ -170,7 +172,7 @@ async def create_realtime_session(
     current_user: User = Depends(get_current_user),
 ) -> RealtimeSessionResponse:
     logger.info(
-        "Nova Sonic session requested by %s (difficulty=%s, industry=%s)",
+        "Voice session requested by %s (difficulty=%s, industry=%s)",
         current_user.email,
         request.client_type,
         request.industry,
@@ -178,7 +180,8 @@ async def create_realtime_session(
 
     system_prompt = build_instructions(request)
     provider = provider_for_language(request.response_language)
-    female_voice = request.client_type in ("Medium", "Expert")
+    voice_gender = request.brief.persona.voice_gender if request.brief else ""
+    female_voice = voice_gender == "female" if voice_gender else request.client_type in ("Medium", "Expert")
     if provider == "devnagri" and request.response_language == "hi" and not request.voice:
         female_voice = True  # the Hindi voice (Simran) is female
     if provider == "devnagri":
@@ -187,18 +190,18 @@ async def create_realtime_session(
         else:
             voice_id = request.voice or (
                 DEVNAGRI_TTS_VOICE_ID_FEMALE
-                if request.client_type in ("Medium", "Expert")
+                if female_voice
                 else DEVNAGRI_TTS_VOICE_ID
             )
     elif provider == "azure":
         voice_id = request.voice or (
             AZURE_OPENAI_REALTIME_VOICE_FEMALE
-            if request.client_type in ("Medium", "Expert")
+            if female_voice
             else AZURE_OPENAI_REALTIME_VOICE
         )
     else:
         voice_id = request.voice or (
-            NOVA_VOICE_ID_FEMALE if request.client_type in ("Medium", "Expert") else NOVA_VOICE_ID
+            NOVA_VOICE_ID_FEMALE if female_voice else NOVA_VOICE_ID
         )
     session_id = str(uuid.uuid4())
 
