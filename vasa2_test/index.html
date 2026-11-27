@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VASA-2 avatar test</title>
+<style>
+  :root { --bg: #f6f7f9; --card: #fff; --text: #1b1f24; --muted: #5f6b7a; --border: #d8dde3; --accent: #1f5fbf; --error: #b42318; --ok: #157f3b; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111418; --card: #1a1f25; --text: #e6e9ed; --muted: #9aa5b1; --border: #2e353d; --accent: #6ea2f5; --error: #f97066; --ok: #4ade80; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p.hint { margin: 0 0 16px; color: var(--muted); }
+  .layout { display: grid; grid-template-columns: minmax(0, 360px) minmax(0, 1fr); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; min-width: 0; }
+  label { display: block; margin-bottom: 10px; font-weight: 500; }
+  label small { font-weight: 400; color: var(--muted); }
+  input, select, textarea { width: 100%; margin-top: 4px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+  textarea { min-height: 110px; resize: vertical; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .check { display: flex; gap: 8px; align-items: center; font-weight: 400; }
+  .check input { width: auto; margin: 0; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 0; }
+  button { padding: 8px 14px; border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--text); font: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  .stage { display: grid; place-items: center; aspect-ratio: 1; max-height: 520px; width: 100%; background: #000; border-radius: 8px; overflow: hidden; }
+  video { width: 100%; height: 100%; object-fit: contain; }
+  .status { margin: 10px 0; font-weight: 500; }
+  .status.error { color: var(--error); }
+  .status.ok { color: var(--ok); }
+  .metrics { color: var(--muted); margin-bottom: 10px; }
+  .transcript { max-height: 180px; overflow-y: auto; margin-bottom: 10px; }
+  .transcript div { padding: 3px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+  .transcript b { color: var(--accent); }
+  pre { margin: 0; max-height: 260px; overflow: auto; padding: 8px; background: var(--bg); border-radius: 6px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre .err { color: var(--error); }
+  @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<h1>VASA-2 photo avatar test</h1>
+<p class="hint">Talks to Azure Voice Live through the local relay, which holds your key. Nothing here touches the app.</p>
+
+<div class="layout">
+  <form class="card" id="settings" onsubmit="return false">
+    <div class="row">
+      <label>LLM model <input id="model" value="gpt-realtime" list="models"></label>
+      <label>API version <input id="apiVersion" value="2026-04-10"></label>
+    </div>
+    <div class="row">
+      <label>Avatar model
+        <select id="avatarModel"><option>vasa-2</option><option>vasa-1</option></select>
+      </label>
+      <label>Character <input id="character" value="leonie" list="characters"></label>
+    </div>
+    <label>Azure voice <input id="voice" value="en-IN-NeerjaNeural" list="voices"></label>
+    <div class="row">
+      <label>Speech language
+        <select id="language">
+          <option value="en-IN">English (India)</option><option value="hi-IN">Hindi</option>
+          <option value="en-US">English (US)</option><option value="de-DE">German</option>
+          <option value="es-ES">Spanish</option><option value="it-IT">Italian</option>
+          <option value="fr-FR">French</option><option value="">Not set</option>
+        </select>
+      </label>
+      <label>Turn detection
+        <select id="turnDetection">
+          <option>azure_semantic_vad</option><option>azure_semantic_vad_multilingual</option><option>server_vad</option>
+        </select>
+      </label>
+    </div>
+    <label class="check"><input type="checkbox" id="avatarModality" checked> Add "avatar" to modalities <small>(untick if Azure rejects it)</small></label>
+    <label>Instructions <small>(paste a persona prompt to compare with the app)</small>
+      <textarea id="instructions">You are Leonie Marsh, CFO of a mid-size manufacturing company. The person talking to you is an external adviser who wants to propose a finance transformation project. You are polite but careful with money: ask what it costs, how long it takes and what return you will see. Speak naturally in one to three short sentences and ask one question at a time. Never say you are an AI.</textarea>
+    </label>
+    <label>Test line <small>(sent as if you said it)</small>
+      <input id="testLine" value="Hello, thanks for making time today. I wanted to talk about your month-end close.">
+    </label>
+    <div class="buttons">
+      <button class="primary" id="connect">Connect</button>
+      <button id="mic" disabled>Start mic</button>
+      <button id="say" disabled>Send test line</button>
+      <button id="disconnect" disabled>Disconnect</button>
+    </div>
+  </form>
+
+  <section class="card">
+    <div class="stage"><video id="video" autoplay playsinline></video></div>
+    <div class="status" id="status">Not connected</div>
+    <div class="metrics" id="metrics"></div>
+    <div class="transcript" id="transcript"></div>
+    <pre id="log"></pre>
+  </section>
+</div>
+
+<datalist id="models"><option value="gpt-realtime"><option value="gpt-realtime-mini"><option value="gpt-4o"><option value="gpt-4.1"><option value="gpt-4o-mini"></datalist>
+<datalist id="characters">
+  <option value="leonie" label="VASA-2"><option value="george" label="VASA-2"><option value="marcel" label="VASA-2">
+  <option value="anika" label="VASA-1"><option value="riya" label="VASA-1"><option value="rahul" label="VASA-1"><option value="farhan" label="VASA-1"><option value="imran" label="VASA-1">
+</datalist>
+<datalist id="voices">
+  <option value="en-IN-NeerjaNeural"><option value="en-IN-PrabhatNeural"><option value="hi-IN-SwaraNeural"><option value="hi-IN-MadhurNeural">
+  <option value="en-US-AvaMultilingualNeural"><option value="en-US-AndrewMultilingualNeural"><option value="en-US-Ava:DragonHDLatestNeural">
+  <option value="de-DE-KatjaNeural"><option value="es-ES-ElviraNeural"><option value="it-IT-ElsaNeural"><option value="fr-FR-DeniseNeural">
+</datalist>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let ws = null, pc = null, mic = null;
+let responding = false, speechStoppedAt = 0, connectStartedAt = 0, firstReplyLogged = false;
+
+const SKIP_IN_LOG = new Set(['response.audio.delta', 'response.audio_transcript.delta', 'response.text.delta',
+  'conversation.item.input_audio_transcription.delta', 'response.video.delta']);
+
+function log(text, isError = false) {
+  const line = document.createElement('div');
+  if (isError) line.className = 'err';
+  line.textContent = `${new Date().toLocaleTimeString()}  ${text}`;
+  $('log').prepend(line);
+}
+function status(text, kind = '') { $('status').textContent = text; $('status').className = `status ${kind}`; }
+function say(who, text) {
+  if (!text) return;
+  const line = document.createElement('div');
+  line.innerHTML = '<b></b> ';
+  line.querySelector('b').textContent = `${who}:`;
+  line.append(text);
+  $('transcript').append(line);
+  $('transcript').scrollTop = $('transcript').scrollHeight;
+}
+function send(event) { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(event)); }
+function setConnected(on) {
+  $('connect').disabled = on; $('mic').disabled = !on; $('say').disabled = !on; $('disconnect').disabled = !on;
+}
+
+function sessionUpdate() {
+  const language = $('language').value;
+  const avatar = { type: 'photo-avatar', model: $('avatarModel').value, character: $('character').value.trim(), video: { codec: 'h264' } };
+  return {
+    type: 'session.update',
+    session: {
+      modalities: $('avatarModality').checked ? ['text', 'audio', 'avatar'] : ['text', 'audio'],
+      instructions: $('instructions').value,
+      voice: { name: $('voice').value.trim(), type: 'azure-standard' },
+      input_audio_sampling_rate: 24000,
+      input_audio_transcription: language ? { model: 'azure-speech', language } : { model: 'azure-speech' },
+      turn_detection: { type: $('turnDetection').value },
+      input_audio_noise_reduction: { type: 'azure_deep_noise_suppression' },
+      input_audio_echo_cancellation: { type: 'server_echo_cancellation' },
+      avatar,
+    },
+  };
+}
+
+// The docs and Microsoft's sample send the SDP as base64 of {type, sdp}. Accept raw SDP back as well.
+function decodeAnswer(value) {
+  const text = String(value).trim();
+  if (text.startsWith('v=0')) return { type: 'answer', sdp: text };
+  try { return JSON.parse(atob(text)); } catch { return JSON.parse(text); }
+}
+
+async function startAvatar(iceServers) {
+  pc = new RTCPeerConnection({ iceServers });
+  pc.ontrack = (event) => {
+    if (!$('video').srcObject) $('video').srcObject = new MediaStream();
+    $('video').srcObject.addTrack(event.track);
+    log(`Received ${event.track.kind} track`);
+    if (event.track.kind === 'video') {
+      $('video').onloadeddata = () => {
+        const v = $('video');
+        $('metrics').textContent = `Video ${v.videoWidth}×${v.videoHeight}, first frame ${Math.round(performance.now() - connectStartedAt)} ms after Connect`;
+        status('Avatar connected', 'ok');
+      };
+    }
+  };
+  pc.oniceconnectionstatechange = () => {
+    log(`ICE: ${pc.iceConnectionState}`, pc.iceConnectionState === 'failed');
+    if (pc.iceConnectionState === 'failed') {
+      status('Video connection failed: the network may block relay.communication.microsoft.com (UDP 3478 / TCP 443)', 'error');
+    }
+  };
+  pc.addTransceiver('video', { direction: 'sendrecv' });
+  pc.addTransceiver('audio', { direction: 'sendrecv' });
+  pc.createDataChannel('eventChannel');
+
+  await pc.setLocalDescription(await pc.createOffer());
+  await new Promise((resolve) => {  // wait for ICE candidates, at most 3 s
+    if (pc.iceGatheringState === 'complete') return resolve();
+    const timer = setTimeout(resolve, 3000);
+    pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') { clearTimeout(timer); resolve(); } };
+  });
+  send({ type: 'session.avatar.connect', client_sdp: btoa(JSON.stringify(pc.localDescription)) });
+  log('Sent session.avatar.connect');
+}
+
+function onEvent(event) {
+  if (!SKIP_IN_LOG.has(event.type)) {
+    const brief = event.type === 'error' || event.type.startsWith('relay.') ? ` ${JSON.stringify(event.error || event.message || event.url || '')}` : '';
+    log(`${event.type}${brief}`, event.type === 'error' || event.type === 'relay.error');
+  }
+  switch (event.type) {
+    case 'relay.connected':
+      status('Connected to Azure, configuring session…');
+      send(sessionUpdate());
+      break;
+    case 'relay.error':
+      status(event.message, 'error');
+      break;
+    case 'error':
+      status(`Azure error: ${event.error?.message || JSON.stringify(event.error)}`, 'error');
+      break;
+    case 'session.updated': {
+      if (pc) break;
+      const avatar = event.session?.avatar || {};
+      const servers = (avatar.ice_servers || avatar.iceServers || [])
+        .map((s) => ({ urls: s.urls, username: s.username, credential: s.credential }));
+      if (!servers.length) log('No ICE servers in session.updated; trying without them', true);
+      status('Session ready, starting avatar video…');
+      startAvatar(servers).catch((err) => { status(`WebRTC setup failed: ${err.message}`, 'error'); log(String(err), true); });
+      break;
+    }
+    case 'session.avatar.connecting':
+      pc?.setRemoteDescription(decodeAnswer(event.server_sdp ?? event.serverSdp))
+        .then(() => log('Applied avatar SDP answer'))
+        .catch((err) => { status(`Could not apply avatar answer: ${err.message}`, 'error'); log(String(err), true); });
+      break;
+    case 'input_audio_buffer.speech_started':
+      if (responding) send({ type: 'output_audio_buffer.clear' });  // barge-in: stop the avatar talking
+      break;
+    case 'input_audio_buffer.speech_stopped':
+      speechStoppedAt = performance.now(); firstReplyLogged = false;
+      break;
+    case 'response.created':
+      responding = true;
+      break;
+    case 'response.done':
+      responding = false;
+      break;
+    case 'response.audio_transcript.delta':
+    case 'response.text.delta':
+      if (speechStoppedAt && !firstReplyLogged) {
+        firstReplyLogged = true;
+        log(`Reply started ${Math.round(performance.now() - speechStoppedAt)} ms after you stopped speaking`);
+      }
+      break;
+    case 'conversation.item.input_audio_transcription.completed':
+      say('You', event.transcript);
+      break;
+    case 'response.audio_transcript.done':
+      say('Avatar', event.transcript);
+      break;
+  }
+}
+
+$('connect').onclick = () => {
+  connectStartedAt = performance.now();
+  $('transcript').textContent = ''; $('metrics').textContent = '';
+  const query = new URLSearchParams({ model: $('model').value.trim(), api_version: $('apiVersion').value.trim() });
+  ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws?${query}`);
+  status('Connecting…');
+  setConnected(true);
+  ws.onmessage = (msg) => { try { onEvent(JSON.parse(msg.data)); } catch (err) { log(`Bad message: ${err}`, true); } };
+  ws.onclose = () => { log('WebSocket closed'); cleanup(); };
+  ws.onerror = () => status('Could not reach the local relay. Is vasa2_test.py running?', 'error');
+};
+
+$('say').onclick = () => {
+  const text = $('testLine').value.trim();
+  if (!text) return;
+  send({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } });
+  send({ type: 'response.create' });
+  speechStoppedAt = performance.now(); firstReplyLogged = false;
+  say('You (typed)', text);
+};
+
+$('mic').onclick = async () => {
+  if (mic) { stopMic(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+    const context = new AudioContext({ sampleRate: 24000 });
+    const worklet = `class Tap extends AudioWorkletProcessor { process(inputs) { const ch = inputs[0][0]; if (ch) this.port.postMessage(ch.slice(0)); return true; } }
+      registerProcessor('tap', Tap);`;
+    await context.audioWorklet.addModule(URL.createObjectURL(new Blob([worklet], { type: 'application/javascript' })));
+    const node = new AudioWorkletNode(context, 'tap');
+    let pending = [];
+    let size = 0;
+    node.port.onmessage = ({ data }) => {
+      pending.push(data); size += data.length;
+      if (size < 2400) return;  // send every 100 ms
+      const pcm = new Int16Array(size);
+      let offset = 0;
+      for (const chunk of pending) {
+        for (let i = 0; i < chunk.length; i++) { const s = Math.max(-1, Math.min(1, chunk[i])); pcm[offset++] = s < 0 ? s * 0x8000 : s * 0x7fff; }
+      }
+      pending = []; size = 0;
+      const bytes = new Uint8Array(pcm.buffer);
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      send({ type: 'input_audio_buffer.append', audio: btoa(binary) });
+    };
+    context.createMediaStreamSource(stream).connect(node);
+    mic = { stream, context };
+    $('mic').textContent = 'Stop mic';
+    log('Microphone on');
+  } catch (err) {
+    status(`Microphone error: ${err.message}`, 'error');
+  }
+};
+
+function stopMic() {
+  if (!mic) return;
+  mic.stream.getTracks().forEach((t) => t.stop());
+  mic.context.close();
+  mic = null;
+  $('mic').textContent = 'Start mic';
+  log('Microphone off');
+}
+
+function cleanup() {
+  stopMic();
+  pc?.close(); pc = null;
+  $('video').srcObject = null;
+  responding = false;
+  setConnected(false);
+  if (!$('status').classList.contains('error')) status('Not connected');
+}
+
+$('disconnect').onclick = () => ws?.close();
+</script>
+</body>
+</html>
