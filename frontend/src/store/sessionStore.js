@@ -16,8 +16,11 @@ const useSessionStore = create(
       sessionTimer: 0,
       isSessionActive: false,
       audioRecordingUrl: null,
+      avatarStyle: 'video', // 'video' (recorded clips) or '3d' (models with lip sync); kept across sessions
 
       // Actions
+      setAvatarStyle: (avatarStyle) => set({ avatarStyle }),
+
       setSession: (session, documentData = null) => set({ 
         currentSession: session,
         isSessionActive: !!session,
@@ -72,7 +75,8 @@ const useSessionStore = create(
         currentSession: state.currentSession,
         evaluationResult: state.evaluationResult,
         documentData: state.documentData,
-        conversationHistory: state.conversationHistory
+        conversationHistory: state.conversationHistory,
+        avatarStyle: state.avatarStyle
       }),
     }
   )

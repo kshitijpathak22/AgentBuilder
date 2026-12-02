@@ -12,6 +12,10 @@ export const AVATAR_CLIPS = {
   },
 };
 
+// 3D avatars (Avaturn models with mouth shapes for lip sync), used when the avatar style is '3d'.
+export const AVATAR_MODELS = { male: '/assets/3d/male.glb', female: '/assets/3d/female.glb' };
+export const AVATAR_3D_BACKGROUND = '/assets/3d/office_bg.jpg';
+
 // Each clip is downloaded once, fully, and played from memory. Streaming two ~3 MB clips at the same time
 // made the avatar stutter for the first 40-50 s on slower networks; downloading them while the user is on
 // the setup page means the session starts with both ready.

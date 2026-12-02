@@ -15,7 +15,7 @@ import {
   ApiError
 } from '../services/api';
 import useSessionStore from '../store/sessionStore';
-import { preloadAvatarClips } from '../services/avatarClips';
+import { AVATAR_MODELS, loadClip, preloadAvatarClips } from '../services/avatarClips';
 import PersonaForm from '../components/PersonaForm';
 import { INDUSTRIES, SERVICE_LINES, startersFor } from '../data/situations';
 import '../styles/setup-session.css';
@@ -56,6 +56,8 @@ const SetupSession = () => {
   const fileInputRef = useRef(null);
   const setSession = useSessionStore(state => state.setSession);
   const setDocumentData = useSessionStore(state => state.setDocumentData || ((data) => data));
+  const avatarStyle = useSessionStore(state => state.avatarStyle);
+  const setAvatarStyle = useSessionStore(state => state.setAvatarStyle);
 
   // Form state (local UI state)
   const [difficulty, setDifficulty] = useState('Easy');
@@ -83,6 +85,13 @@ const SetupSession = () => {
   });
   const [selectedPersonaId, setSelectedPersonaId] = useState(null);
   const selectedPersona = personas?.find(p => p.persona_id === selectedPersonaId) || personas?.[0] || null;
+
+  // With the 3D avatar chosen, start downloading the model this persona will most likely use (as on the session page).
+  const likelyAvatarGender = selectedPersona?.profile?.voice_gender
+    || ((difficulty === 'Medium' || difficulty === 'Expert') ? 'female' : 'male');
+  useEffect(() => {
+    if (avatarStyle === '3d') loadClip(AVATAR_MODELS[likelyAvatarGender]).catch(() => {});
+  }, [avatarStyle, likelyAvatarGender]);
   const [personaForm, setPersonaForm] = useState(null); // null: closed, {}: new persona, { persona }: editing
   const [situation, setSituation] = useState('');
   const [objective, setObjective] = useState('');
@@ -473,6 +482,20 @@ const SetupSession = () => {
           <button type="button" className="persona-card create" onClick={() => setPersonaForm({})}>
             <b aria-hidden="true">+</b> Create a persona
           </button>
+        </div>
+        <div className="avatar-style" role="radiogroup" aria-labelledby="avatar-style-label">
+          <span id="avatar-style-label">Avatar</span>
+          {[
+            ['video', 'Video', 'Realistic recorded presenter'],
+            ['3d', '3D', 'Animated character with lip sync'],
+          ].map(([id, name, hint]) => (
+            <button key={id} type="button" role="radio" aria-checked={avatarStyle === id}
+              className={`avatar-style-option ${avatarStyle === id ? 'selected' : ''}`} onClick={() => setAvatarStyle(id)}>
+              <strong>{name}</strong>
+              <span>{hint}</span>
+            </button>
+          ))}
+          <small>Male or female follows the persona's voice.</small>
         </div>
       </section>
 

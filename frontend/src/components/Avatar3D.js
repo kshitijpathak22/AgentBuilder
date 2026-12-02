@@ -1,405 +1,242 @@
-import React, { Suspense, useCallback, useEffect, useMemo, useRef } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
-import { Bounds, Environment, useAnimations, useGLTF } from '@react-three/drei';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
-const DEFAULT_MODEL_PATH = '/models/avatar.glb';
-const BASE_LOOK_DOWN = 0.30;
-const BASE_LOOK_RIGHT = 0.5;
+// 3D counterpart, framed from the chest up, for the Avaturn models in /assets/3d.
+// - Until `active` (the user has started voice) it is a still image: the idle pose at its first frame.
+// - Once active, the model's own idle animation loops, it blinks, and its head and eyes stay turned to
+//   the camera.
+// - The mouth follows the sound: getLipShape() returns the viseme heard right now (services/lipSync.js).
 
-const clamp01 = (value) => Math.min(1, Math.max(0, value));
+const VISEMES = [
+  'viseme_PP', 'viseme_FF', 'viseme_TH', 'viseme_DD', 'viseme_kk', 'viseme_CH', 'viseme_SS',
+  'viseme_nn', 'viseme_RR', 'viseme_aa', 'viseme_E', 'viseme_I', 'viseme_O', 'viseme_U',
+];
+const MOUTH_SMOOTHING = 18; // per second: the mouth reaches a new shape in about 50 ms
+const LOOK_BONES = [['Neck', 0.35], ['Head', 0.6], ['LeftEye', 0.9], ['RightEye', 0.9]];
+const FRAME_HALF_HEIGHT = 0.38; // metres: from above the hair to mid-chest
+const FRAME_HALF_WIDTH = 0.34;
+const FRAME_BELOW_HEAD_BONE = 0.14; // the frame centre sits this far below the head joint
 
-const pickIdleClip = (clips) => {
-  if (!Array.isArray(clips) || clips.length === 0) {
-    return null;
-  }
-
-  const idleByName = clips.find((clip) => /idle|breath|talk|pose/i.test(clip.name || ''));
-  return idleByName || clips[0];
-};
-
-const AvatarRig = ({
-  modelPath,
-  audioStream,
-  debugMode,
-  diagnosticForceJawOpen,
-}) => {
-  const groupRef = useRef(null);
-  const meshesRef = useRef([]);
-  const headBoneRef = useRef(null);
-  const chestBoneRef = useRef(null);
-  const analyserRef = useRef(null);
-  const audioContextRef = useRef(null);
-  const sourceNodeRef = useRef(null);
-  const freqDataRef = useRef(null);
-  const timeDataRef = useRef(null);
-  const smoothVolumeRef = useRef(0);
-  const blinkStateRef = useRef({ timer: 0, duration: 0.12, cooldown: 2.2, active: false });
-  const debugTickRef = useRef(0);
-
-  const gltf = useGLTF(modelPath);
-
-  const clonedScene = useMemo(() => {
-    if (!gltf?.scene) {
-      return null;
-    }
-    return cloneSkeleton(gltf.scene);
-  }, [gltf]);
-
-  const { actions, mixer } = useAnimations(gltf?.animations || [], groupRef);
-
-  const debugLog = useCallback(
-    (...args) => {
-      if (debugMode) {
-        console.log('[Avatar3D]', ...args);
-      }
-    },
-    [debugMode]
-  );
-
-  const setMorph = useCallback((name, value, smoothing = 0.22) => {
-    const target = clamp01(value);
-
-    meshesRef.current.forEach((mesh) => {
-      const dictionary = mesh.morphTargetDictionary;
-      const influences = mesh.morphTargetInfluences;
-      if (!dictionary || !influences) {
-        return;
-      }
-
-      const index = dictionary[name];
-      if (typeof index !== 'number') {
-        return;
-      }
-
-      const current = influences[index] || 0;
-      influences[index] = THREE.MathUtils.lerp(current, target, smoothing);
-
-      if (debugMode && debugTickRef.current % 60 === 0) {
-        console.log('[Avatar3D] Morph update', { mesh: mesh.name, name, index, current, target, next: influences[index] });
-      }
-    });
-  }, [debugMode]);
+export default function Avatar3D({ modelUrl, background, active, getLipShape, onError }) {
+  const mountRef = useRef(null);
+  const activeRef = useRef(active);
+  const lipRef = useRef(getLipShape);
+  const errorRef = useRef(onError);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!clonedScene) {
-      return;
+    activeRef.current = active;
+    lipRef.current = getLipShape;
+    errorRef.current = onError;
+  }, [active, getLipShape, onError]);
+
+  useEffect(() => {
+    const mount = mountRef.current;
+    if (!mount || !modelUrl) return undefined;
+    let disposed = false;
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    } catch (err) {
+      errorRef.current?.(err); // no WebGL: the session page shows the video avatar instead
+      return undefined;
     }
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
+    mount.appendChild(renderer.domElement);
 
-    const meshNames = [];
-    const skinnedMeshNames = [];
-    const morphMeshes = [];
-    const skeletonInfo = [];
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
+    const key = new THREE.DirectionalLight(0xffffff, 2.0);
+    key.position.set(1, 2, 3);
+    scene.add(key);
+    const fill = new THREE.DirectionalLight(0xffe8d0, 0.6);
+    fill.position.set(-2, 1, 2);
+    scene.add(fill);
+    const camera = new THREE.PerspectiveCamera(22, 1, 0.05, 50);
+    const clock = new THREE.Clock();
 
-    meshesRef.current = [];
-    headBoneRef.current = null;
-    chestBoneRef.current = null;
+    let mixer = null;
+    let mouthMeshes = [];
+    let blinkMeshes = [];
+    let look = [];
+    let frameCenter = null;
+    let needsRender = true;
+    let wasActive = null;
+    let nextBlink = 2;
+    let blinkStart = -1;
+    const mouth = Object.fromEntries(VISEMES.map((v) => [v, 0]));
 
-    clonedScene.traverse((node) => {
-      if (node.isMesh) {
-        meshNames.push(node.name);
+    const fit = () => {
+      const width = mount.clientWidth || 1;
+      const height = mount.clientHeight || 1;
+      renderer.setSize(width, height, false);
+      camera.aspect = width / height;
+      if (frameCenter) {
+        const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+        const distance = Math.max(FRAME_HALF_HEIGHT / tanHalf, FRAME_HALF_WIDTH / (tanHalf * camera.aspect));
+        camera.position.set(frameCenter.x, frameCenter.y, frameCenter.z + distance);
+        camera.lookAt(frameCenter);
       }
+      camera.updateProjectionMatrix();
+      needsRender = true;
+    };
+    const resizeObserver = new ResizeObserver(fit);
+    resizeObserver.observe(mount);
 
-      if (node.isSkinnedMesh) {
-        skinnedMeshNames.push(node.name);
-
-        if (node.skeleton?.bones?.length) {
-          skeletonInfo.push({ mesh: node.name, boneCount: node.skeleton.bones.length });
-        }
-      }
-
-      if (node.morphTargetDictionary && node.morphTargetInfluences) {
-        const morphNames = Object.keys(node.morphTargetDictionary);
-        meshesRef.current.push(node);
-        morphMeshes.push({ mesh: node.name, morphNames });
-      }
-
-      if (!headBoneRef.current && node.isBone && /head|neck/i.test(node.name || '')) {
-        headBoneRef.current = node;
-      }
-
-      if (!chestBoneRef.current && node.isBone && /spine|chest|upperchest/i.test(node.name || '')) {
-        chestBoneRef.current = node;
-      }
-    });
-
-    debugLog('GLTF animations', (gltf?.animations || []).map((clip) => ({ name: clip.name, duration: clip.duration })));
-    debugLog('Mesh names', meshNames);
-    debugLog('Skinned mesh names', skinnedMeshNames);
-    debugLog('Skeleton bone counts', skeletonInfo);
-    debugLog('Morph target dictionaries', morphMeshes);
-    debugLog('meshesRef.current contents', meshesRef.current.map((mesh) => mesh.name));
-
-    if (diagnosticForceJawOpen) {
-      meshesRef.current.forEach((mesh) => {
-        const dictionary = mesh.morphTargetDictionary;
-        if (!dictionary || typeof dictionary.jawOpen !== 'number') {
-          return;
-        }
-        const index = dictionary.jawOpen;
-        mesh.morphTargetInfluences[index] = 1;
-        debugLog('Diagnostic jaw open applied', { mesh: mesh.name, index });
+    const setMorph = (meshes, name, value) => {
+      meshes.forEach((mesh) => {
+        const index = mesh.morphTargetDictionary[name];
+        if (index !== undefined) mesh.morphTargetInfluences[index] = value;
       });
-    }
-  }, [clonedScene, debugLog, diagnosticForceJawOpen, gltf]);
-
-  useEffect(() => {
-    if (!groupRef.current || !gltf?.animations?.length) {
-      return;
-    }
-
-    const idleClip = pickIdleClip(gltf.animations);
-    if (!idleClip) {
-      debugLog('No animation clips found for playback');
-      return;
-    }
-
-    const idleAction = actions[idleClip.name];
-    if (!idleAction) {
-      debugLog('Idle clip exists but no action was created', idleClip.name);
-      return;
-    }
-
-    idleAction.reset().setLoop(THREE.LoopRepeat, Infinity).fadeIn(0.2).play();
-    debugLog('Playing idle animation clip', idleClip.name);
-
-    return () => {
-      idleAction.fadeOut(0.2);
     };
-  }, [actions, debugLog, gltf]);
 
-  useEffect(() => {
-    if (!audioStream) {
-      debugLog('audioStream status', 'No audio stream received');
-      if (sourceNodeRef.current) {
-        sourceNodeRef.current.disconnect();
-        sourceNodeRef.current = null;
-      }
-      analyserRef.current = null;
-      freqDataRef.current = null;
-      timeDataRef.current = null;
-      return;
-    }
+    // Turn neck, head and eyes part of the way towards the camera, on top of the idle animation.
+    const identity = new THREE.Quaternion();
+    const boneQ = new THREE.Quaternion();
+    const parentQ = new THREE.Quaternion();
+    const turn = new THREE.Quaternion();
+    const partial = new THREE.Quaternion();
+    const facing = new THREE.Vector3();
+    const toCamera = new THREE.Vector3();
+    const faceCamera = () => {
+      look.forEach(({ bone, amount, forward }) => {
+        bone.getWorldQuaternion(boneQ);
+        facing.copy(forward).applyQuaternion(boneQ);
+        bone.getWorldPosition(toCamera);
+        toCamera.subVectors(camera.position, toCamera).normalize();
+        turn.setFromUnitVectors(facing, toCamera);
+        partial.copy(identity).slerp(turn, amount);
+        bone.parent.getWorldQuaternion(parentQ).invert();
+        bone.quaternion.copy(parentQ.multiply(partial.multiply(boneQ)));
+        bone.updateMatrixWorld(true);
+      });
+    };
 
-    if (!audioStream.getAudioTracks().length) {
-      debugLog('audioStream status', 'Stream exists but has no audio tracks');
-      return;
-    }
-
-    let cancelled = false;
-    let createdContext = false;
-
-    const setupAnalyser = async () => {
-      try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) {
-          debugLog('analyser status', 'AudioContext not supported in browser');
-          return;
-        }
-
-        if (!audioContextRef.current) {
-          audioContextRef.current = new AudioCtx();
-          createdContext = true;
-        }
-
-        if (audioContextRef.current.state === 'suspended') {
-          await audioContextRef.current.resume();
-        }
-
-        if (cancelled) {
-          return;
-        }
-
-        if (sourceNodeRef.current) {
-          sourceNodeRef.current.disconnect();
-          sourceNodeRef.current = null;
-        }
-
-        const sourceNode = audioContextRef.current.createMediaStreamSource(audioStream);
-        const analyser = audioContextRef.current.createAnalyser();
-        analyser.fftSize = 1024;
-        analyser.smoothingTimeConstant = 0.75;
-        sourceNode.connect(analyser);
-
-        sourceNodeRef.current = sourceNode;
-        analyserRef.current = analyser;
-        freqDataRef.current = new Uint8Array(analyser.frequencyBinCount);
-        timeDataRef.current = new Uint8Array(analyser.fftSize);
-
-        debugLog('audioStream status', {
-          active: audioStream.active,
-          trackStates: audioStream.getAudioTracks().map((track) => ({
-            id: track.id,
-            enabled: track.enabled,
-            muted: track.muted,
-            readyState: track.readyState,
-          })),
+    new GLTFLoader().load(
+      modelUrl,
+      (gltf) => {
+        if (disposed) return;
+        const model = gltf.scene;
+        scene.add(model);
+        model.traverse((node) => {
+          if (node.isMesh) node.frustumCulled = false; // skinned meshes can be culled by their bind-pose bounds
+          if (node.morphTargetDictionary) {
+            if ('viseme_aa' in node.morphTargetDictionary) mouthMeshes.push(node);
+            if ('eyeBlinkLeft' in node.morphTargetDictionary) blinkMeshes.push(node);
+          }
         });
-        debugLog('analyser status', { fftSize: analyser.fftSize, bins: analyser.frequencyBinCount });
-      } catch (error) {
-        debugLog('Failed to initialize analyser', error);
-      }
-    };
 
-    setupAnalyser();
+        // The model faces +Z (the camera) in its rest pose: remember each bone's forward direction there.
+        model.updateMatrixWorld(true);
+        look = LOOK_BONES.map(([name, amount]) => {
+          const bone = model.getObjectByName(name);
+          if (!bone) return null;
+          const inverse = bone.getWorldQuaternion(new THREE.Quaternion()).invert();
+          return { bone, amount, forward: new THREE.Vector3(0, 0, 1).applyQuaternion(inverse) };
+        }).filter(Boolean);
+
+        const clip = gltf.animations[0];
+        if (clip) {
+          // The clip also sets some face shapes every frame; blinking and the mouth are driven here instead.
+          clip.tracks = clip.tracks.filter((track) => !track.name.endsWith('.morphTargetInfluences'));
+          mixer = new THREE.AnimationMixer(model);
+          mixer.clipAction(clip).play();
+          mixer.setTime(0);
+        }
+        model.updateMatrixWorld(true);
+        const head = model.getObjectByName('Head');
+        const headPosition = head ? head.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(0, 1.6, 0);
+        frameCenter = new THREE.Vector3(headPosition.x, headPosition.y - FRAME_BELOW_HEAD_BONE, headPosition.z);
+        fit();
+        setLoading(false);
+      },
+      undefined,
+      (err) => {
+        if (!disposed) errorRef.current?.(err);
+      },
+    );
+
+    renderer.setAnimationLoop(() => {
+      const dt = Math.min(clock.getDelta(), 0.1);
+      const time = clock.elapsedTime;
+      if (!frameCenter) return; // still loading
+      const isActive = !!activeRef.current;
+      if (isActive !== wasActive) {
+        wasActive = isActive;
+        if (!isActive) {
+          VISEMES.forEach((v) => { mouth[v] = 0; });
+          blinkStart = -1;
+        }
+        needsRender = true;
+      }
+      if (!isActive && !needsRender) return; // a still image needs no redraw
+
+      if (isActive) mixer?.update(dt);
+      else mixer?.setTime(0); // the still pose: the idle animation's first frame
+      faceCamera();
+
+      const shape = isActive ? lipRef.current?.() : null;
+      const k = Math.min(1, dt * MOUTH_SMOOTHING);
+      VISEMES.forEach((v) => {
+        const target = shape && shape.viseme === v ? shape.weight : 0;
+        mouth[v] += (target - mouth[v]) * k;
+        setMorph(mouthMeshes, v, mouth[v]);
+      });
+
+      let blink = 0;
+      if (isActive) {
+        if (blinkStart < 0 && time > nextBlink) blinkStart = time;
+        if (blinkStart >= 0) {
+          const p = (time - blinkStart) / 0.16;
+          blink = p < 0.5 ? p * 2 : Math.max(0, 2 - p * 2);
+          if (p >= 1) {
+            blinkStart = -1;
+            nextBlink = time + 2 + Math.random() * 3;
+          }
+        }
+      }
+      setMorph(blinkMeshes, 'eyeBlinkLeft', blink);
+      setMorph(blinkMeshes, 'eyeBlinkRight', blink);
+
+      renderer.render(scene, camera);
+      needsRender = false;
+    });
 
     return () => {
-      cancelled = true;
-      if (sourceNodeRef.current) {
-        sourceNodeRef.current.disconnect();
-        sourceNodeRef.current = null;
-      }
-      analyserRef.current = null;
-      freqDataRef.current = null;
-      timeDataRef.current = null;
-
-      if (createdContext && audioContextRef.current) {
-        audioContextRef.current.close().catch(() => undefined);
-        audioContextRef.current = null;
-      }
+      disposed = true;
+      renderer.setAnimationLoop(null);
+      resizeObserver.disconnect();
+      scene.traverse((node) => {
+        node.geometry?.dispose();
+        [].concat(node.material || []).forEach((material) => {
+          Object.values(material).forEach((value) => { if (value?.isTexture) value.dispose(); });
+          material.dispose();
+        });
+      });
+      renderer.dispose();
+      renderer.domElement.remove();
     };
-  }, [audioStream, debugLog]);
-
-  useFrame((state, delta) => {
-    debugTickRef.current += 1;
-
-    if (mixer) {
-      mixer.update(delta);
-    }
-
-    const analyser = analyserRef.current;
-    const freqData = freqDataRef.current;
-    const timeData = timeDataRef.current;
-
-    let volume = 0;
-    if (analyser && freqData && timeData) {
-      analyser.getByteFrequencyData(freqData);
-      analyser.getByteTimeDomainData(timeData);
-
-      let sumSquares = 0;
-      for (let i = 0; i < timeData.length; i += 1) {
-        const sample = (timeData[i] - 128) / 128;
-        sumSquares += sample * sample;
-      }
-
-      const rms = Math.sqrt(sumSquares / timeData.length);
-      volume = clamp01((rms - 0.01) * 5.5);
-      smoothVolumeRef.current = THREE.MathUtils.lerp(smoothVolumeRef.current, volume, 0.28);
-
-      if (debugMode && debugTickRef.current % 60 === 0) {
-        const freqPreview = Array.from(freqData.slice(0, 12));
-        console.log('[Avatar3D] analyser frequency values', freqPreview);
-        console.log('[Avatar3D] volume values', { raw: volume, smooth: smoothVolumeRef.current });
-      }
-    } else {
-      smoothVolumeRef.current = THREE.MathUtils.lerp(smoothVolumeRef.current, 0, 0.15);
-    }
-
-    const speaking = smoothVolumeRef.current;
-    if (!diagnosticForceJawOpen) {
-      setMorph('jawOpen', speaking, 0.35);
-    }
-    setMorph('mouthOpen', speaking * 0.65, 0.25);
-    setMorph('viseme_sil', clamp01(1 - speaking * 1.3), 0.2);
-    setMorph('viseme_aa', speaking * 0.9, 0.3);
-    setMorph('viseme_O', Math.max(0, speaking - 0.35), 0.25);
-    setMorph('viseme_U', Math.max(0, speaking - 0.58), 0.22);
-    setMorph('viseme_E', speaking * 0.45, 0.2);
-
-    const blink = blinkStateRef.current;
-    blink.timer += delta;
-    if (!blink.active && blink.timer >= blink.cooldown) {
-      blink.active = true;
-      blink.timer = 0;
-      blink.duration = 0.08 + Math.random() * 0.07;
-      blink.cooldown = 1.8 + Math.random() * 2.6;
-    }
-
-    let blinkValue = 0;
-    if (blink.active) {
-      const t = clamp01(blink.timer / blink.duration);
-      blinkValue = t < 0.5 ? t * 2 : (1 - t) * 2;
-      if (t >= 1) {
-        blink.active = false;
-        blink.timer = 0;
-      }
-    }
-    setMorph('eyeBlinkLeft', blinkValue, 0.65);
-    setMorph('eyeBlinkRight', blinkValue, 0.65);
-
-    const elapsed = state.clock.getElapsedTime();
-
-    if (headBoneRef.current) {
-      headBoneRef.current.rotation.y = BASE_LOOK_RIGHT + Math.sin(elapsed * 0.35) * 0.08;
-      headBoneRef.current.rotation.x = BASE_LOOK_DOWN + Math.sin(elapsed * 0.55) * 0.03;
-    }
-
-    if (chestBoneRef.current) {
-      chestBoneRef.current.position.y = Math.sin(elapsed * 1.4) * 0.004;
-      chestBoneRef.current.rotation.x = Math.sin(elapsed * 0.9) * 0.01;
-    }
-  });
-
-  if (!clonedScene) {
-    return null;
-  }
+  }, [modelUrl]);
 
   return (
-  <primitive 
-  ref={groupRef} 
-  object={clonedScene}
-  position={[0, -2.3, 0]}
-  scale={1.5}
-  />
-);
-};
-
-const Avatar3D = ({
-  width = '100%',
-  height = '280px',
-  className = '',
-  audioStream = null,
-  debugMode = false,
-  diagnosticForceJawOpen = false,
-  modelPath = DEFAULT_MODEL_PATH,
-}) => {
-  return (
-    <div 
-    className={`avatar3d-container ${className}`} 
-    style={{
-      width,
-      height,
-      backgroundImage: "url('/background/office.jpg')",
-      backgroundSize: "cover",
-      backgroundPosition: "center",
-      backgroundRepeat: "no-repeat",
-      borderRadius: "12px",
-      overflow: "hidden"
-    }}>
-      <Canvas className="avatar3d-canvas" 
-      gl={{alpha: true}}
-      camera={{ position: [-3.9, 5.0, 15], fov: 3.5   }}>
-        {/* <color attach="background" args={['#0f172a']} /> */}
-        <ambientLight intensity={0.55} />
-        <directionalLight position={[2, 3, 2]} intensity={0.85} />
-        <directionalLight position={[-2, 2, -2]} intensity={0.6} />
-        <Suspense fallback={null}>
-          <Bounds fit={false}>
-            <AvatarRig
-              modelPath={modelPath}
-              audioStream={audioStream}
-              debugMode={debugMode}
-              diagnosticForceJawOpen={diagnosticForceJawOpen}
-            />
-          </Bounds>
-          {/*<Environment preset="studio" /> */}
-        </Suspense>
-      </Canvas>
+    <div
+      ref={mountRef}
+      style={{
+        position: 'absolute', inset: 0, borderRadius: 'inherit', overflow: 'hidden',
+        background: background ? `url(${background}) center / cover no-repeat` : undefined,
+      }}
+    >
+      {loading && (
+        <div role="status" style={{
+          position: 'absolute', inset: 0, display: 'grid', placeItems: 'center',
+          color: '#e2e8f0', fontSize: '14px', background: 'rgba(2, 6, 23, 0.45)',
+        }}>
+          Loading 3D avatar…
+        </div>
+      )}
     </div>
   );
-};
-
-useGLTF.preload(DEFAULT_MODEL_PATH);
-
-export default Avatar3D;
+}

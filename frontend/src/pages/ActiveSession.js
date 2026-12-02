@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
 import {
@@ -14,9 +14,13 @@ import {
 } from '../services/api';
 import useSessionStore from '../store/sessionStore';
 import useBrowserTranscription from '../hooks/useBrowserTranscription';
-import useCoachSpeaking, { createSpeechTimeline } from '../hooks/useCoachSpeaking';
-import { AVATAR_CLIPS, useClipSource } from '../services/avatarClips';
+import useCoachSpeaking, { createSpeechTimeline, heardTime } from '../hooks/useCoachSpeaking';
+import { AVATAR_3D_BACKGROUND, AVATAR_CLIPS, AVATAR_MODELS, useClipSource } from '../services/avatarClips';
+import { createLipSyncTimeline } from '../services/lipSync';
 import AvatarVideo from '../components/AvatarVideo';
+
+// three.js is large: load it only when the 3D avatar is chosen.
+const Avatar3D = lazy(() => import('../components/Avatar3D'));
 import {
   MessagesCircle,
 } from "lucide-react";
@@ -194,6 +198,9 @@ const ActiveSession = () => {
   const navigate = useNavigate();
 
   const sessionData = useSessionStore(state => state.currentSession);
+  const avatarStyle = useSessionStore(state => state.avatarStyle);
+  const avatarStyleRef = useRef(avatarStyle); // read by playPCM, which audio callbacks hold on to
+  avatarStyleRef.current = avatarStyle;
   const addMessage = useSessionStore(state => state.addMessage);
   const setEvaluationResult = useSessionStore(state => state.setEvaluationResult);
   const clearConversation = useSessionStore(state => state.clearConversation);
@@ -232,6 +239,7 @@ const ActiveSession = () => {
   const playbackCtxRef = useRef(null);
   const gainNodeRef = useRef(null);
   const [speechTimeline] = useState(createSpeechTimeline);
+  const [lipSync] = useState(createLipSyncTimeline); // mouth shapes for the 3D avatar
   const scheduledSourcesRef = useRef(new Set());
   const nextPlayTimeRef = useRef(0);
   const userAudioChunksRef = useRef([]);
@@ -269,6 +277,19 @@ const ActiveSession = () => {
   const getPlaybackCtx = useCallback(() => playbackCtxRef.current, []);
   const coachAudible = useCoachSpeaking(getPlaybackCtx, speechTimeline);
   const avatarSpeaking = forceAvatarPlay || (coachAudible && !paused);
+
+  // 3D avatar: the model is downloaded once (like the clips); if it cannot be shown, the video avatar is used.
+  const [avatar3dFailed, setAvatar3dFailed] = useState(false);
+  const use3dAvatar = avatarStyle === '3d' && !avatar3dFailed;
+  const modelSource = useClipSource(use3dAvatar ? AVATAR_MODELS[avatarGender] || AVATAR_MODELS.male : null);
+  const getLipShape = useCallback(() => {
+    const ctx = playbackCtxRef.current;
+    return ctx && ctx.state === 'running' && !paused ? lipSync.at(heardTime(ctx)) : null;
+  }, [lipSync, paused]);
+  const handleAvatar3dError = useCallback((err) => {
+    console.warn('3D avatar unavailable, using the video avatar:', err?.message || err);
+    setAvatar3dFailed(true);
+  }, []);
 
   const isConnected = voiceState === 'connected';
   const isConnecting = voiceState === 'connecting';
@@ -574,6 +595,7 @@ const ActiveSession = () => {
     src.onended = () => scheduledSourcesRef.current.delete(src);
     src.start(start);
     speechTimeline.add(start, samples, buf.sampleRate);
+    if (avatarStyleRef.current === '3d') lipSync.add(start, samples, buf.sampleRate);
     nextPlayTimeRef.current = start + buf.duration;
   };
 
@@ -584,6 +606,7 @@ const ActiveSession = () => {
     });
     scheduledSourcesRef.current.clear();
     speechTimeline.clear();
+    lipSync.clear();
     nextPlayTimeRef.current = 0;
   };
 
@@ -743,6 +766,7 @@ const ActiveSession = () => {
     }
     scheduledSourcesRef.current.clear();
     speechTimeline.clear();
+    lipSync.clear();
 
     turnOrderRef.current = 0;
     itemOrderMapRef.current = new Map();
@@ -1290,7 +1314,22 @@ const ActiveSession = () => {
               background: '#020617'
             }}
           >
-            {talkClipSource && (idleClipSource || !avatarClips.idle) ? (
+            {use3dAvatar ? (
+              modelSource ? (
+                <Suspense fallback={<div role="status" style={{ color: '#94a3b8', fontSize: '14px' }}>Loading 3D avatar…</div>}>
+                  <Avatar3D
+                    key={modelSource}
+                    modelUrl={modelSource}
+                    background={AVATAR_3D_BACKGROUND}
+                    active={isConnecting || isConnected || forceAvatarPlay}
+                    getLipShape={getLipShape}
+                    onError={handleAvatar3dError}
+                  />
+                </Suspense>
+              ) : (
+                <div role="status" style={{ color: '#94a3b8', fontSize: '14px' }}>Loading 3D avatar…</div>
+              )
+            ) : talkClipSource && (idleClipSource || !avatarClips.idle) ? (
               <AvatarVideo
                 talkSrc={talkClipSource}
                 idleSrc={idleClipSource}

@@ -70,7 +70,7 @@ export function createSpeechTimeline() {
 }
 
 // The AudioContext time currently coming out of the speakers.
-const heardTime = (ctx) => {
+export const heardTime = (ctx) => {
   const ts = ctx.getOutputTimestamp ? ctx.getOutputTimestamp() : null;
   if (ts && ts.contextTime > 0 && ts.performanceTime > 0) {
     return ts.contextTime + (performance.now() - ts.performanceTime) / 1000;
