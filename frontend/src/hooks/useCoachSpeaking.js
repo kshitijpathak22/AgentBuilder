@@ -9,11 +9,18 @@ const FRAME_SEC = 0.02; // analysis window
 const VOICE_LEVEL = 0.015; // RMS that counts as voice
 const BRIDGE_SEC = 0.45; // pauses shorter than this stay "speaking" (gaps between words and phrases)
 const LEAD_SEC = 0.1; // start showing the talking clip this far ahead so it is fully faded in at onset
+const MAX_HOLD_GAP_SEC = 3; // within a turn, wait this long for more audio before going idle (stuck-turn guard)
 
 export function createSpeechTimeline() {
   let segments = []; // [{ start, end }] in AudioContext time, ordered
+  // Within one coach turn (openTurn .. closeTurn) the avatar keeps talking through every pause, from its
+  // first sound to its last, so the talking clip never drops to idle between sentences.
+  let turnEnd = -Infinity; // Infinity while a turn is open; the end of its last sound once closed
+  let lastEnd = -Infinity;
+  let holding = false;
 
   const addSegment = (start, end) => {
+    lastEnd = Math.max(lastEnd, end);
     const last = segments[segments.length - 1];
     if (last && start - last.end <= BRIDGE_SEC) {
       last.end = Math.max(last.end, end);
@@ -40,12 +47,24 @@ export function createSpeechTimeline() {
       }
       if (runStart >= 0) addSegment(startTime + runStart / sampleRate, startTime + samples.length / sampleRate);
     },
+    openTurn() {
+      turnEnd = Infinity;
+    },
+    closeTurn() {
+      turnEnd = lastEnd;
+    },
     clear() {
       segments = [];
+      turnEnd = -Infinity;
+      lastEnd = -Infinity;
+      holding = false;
     },
     isSpeakingAt(t) {
       segments = segments.filter((s) => s.end >= t - 1); // drop what has long finished
-      return segments.some((s) => t >= s.start - LEAD_SEC && t <= s.end);
+      const audible = segments.some((s) => t >= s.start - LEAD_SEC && t <= s.end);
+      if (audible) holding = true;
+      else if (holding && t > Math.min(turnEnd, lastEnd + MAX_HOLD_GAP_SEC)) holding = false;
+      return holding;
     },
   };
 }

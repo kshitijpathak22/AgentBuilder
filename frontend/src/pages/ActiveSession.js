@@ -790,8 +790,10 @@ const ActiveSession = () => {
         setError(event.message || 'Voice session error');
         setIsResponding(false);
         setSessionStatus('Voice session error');
+        speechTimeline.closeTurn();
         break;
       case 'audio_start':
+        speechTimeline.openTurn();
         setIsResponding(true);
         setSessionStatus(`${clientRole} is speaking...`);
         break;
@@ -803,6 +805,7 @@ const ActiveSession = () => {
         stopQueuedAudio();
         break;
       case 'audio_end':
+        speechTimeline.closeTurn();
         setIsResponding(false);
         setSessionStatus('Waiting for your next turn...');
         // Do not save on audio_end. The backend emits one clean final `transcript` event per turn.
@@ -1293,6 +1296,7 @@ const ActiveSession = () => {
                 idleSrc={idleClipSource}
                 idleFrameSec={videoPauseFrames[avatarGender] ?? 0}
                 speaking={avatarSpeaking}
+                active={isConnecting || isConnected || forceAvatarPlay}
                 framing={avatarClips.framing}
               />
             ) : (

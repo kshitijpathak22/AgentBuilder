@@ -27,7 +27,9 @@ const playMuted = (video) => {
   }
 };
 
-export default function AvatarVideo({ talkSrc, idleSrc, idleFrameSec = 0, speaking, framing }) {
+// `active` is false until the user starts voice: the idle layer is then a still image (its first frame)
+// and neither clip plays.
+export default function AvatarVideo({ talkSrc, idleSrc, idleFrameSec = 0, speaking, framing, active = true }) {
   const talkRef = useRef(null);
   const idleRef = useRef(null);
 
@@ -46,15 +48,23 @@ export default function AvatarVideo({ talkSrc, idleSrc, idleFrameSec = 0, speaki
 
   useEffect(() => {
     const idle = idleRef.current;
-    if (idle && idleSrc) playMuted(idle);
-  }, [idleSrc]);
+    if (!idle || !idleSrc) return;
+    if (active) {
+      playMuted(idle);
+    } else {
+      idle.pause();
+      if (idle.readyState >= 1) idle.currentTime = 0;
+    }
+  }, [idleSrc, active]);
 
-  // The talking clip loops continuously underneath, so showing it is just a fade: no seek or
-  // play() start-up delay, and no frozen frame while it fades in.
+  // Once active, the talking clip loops continuously underneath, so showing it is just a fade: no seek
+  // or play() start-up delay, and no frozen frame while it fades in.
   useEffect(() => {
     const talk = talkRef.current;
-    if (talk) playMuted(talk);
-  }, [talkSrc]);
+    if (!talk) return;
+    if (active) playMuted(talk);
+    else talk.pause();
+  }, [talkSrc, active]);
 
   return (
     <div style={{ position: 'absolute', inset: 0, borderRadius: 'inherit', overflow: 'hidden' }}>
