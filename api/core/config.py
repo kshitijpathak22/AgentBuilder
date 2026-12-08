@@ -127,7 +127,10 @@ AZURE_OPENAI_REALTIME_DEPLOYMENT: str = os.getenv(
 ).strip()
 AZURE_OPENAI_REALTIME_VOICE: str = os.getenv("AZURE_OPENAI_REALTIME_VOICE", "cedar")  # male; pairs with the male avatar
 AZURE_OPENAI_REALTIME_VOICE_FEMALE: str = os.getenv("AZURE_OPENAI_REALTIME_VOICE_FEMALE", "shimmer")
-AZURE_REALTIME_MODEL_ID: str = os.getenv("AZURE_REALTIME_MODEL_ID", "gpt-realtime")
+# Model name used to price Azure voice sessions; defaults to the deployment name.
+AZURE_REALTIME_MODEL_ID: str = (
+    os.getenv("AZURE_REALTIME_MODEL_ID", "").strip() or AZURE_OPENAI_REALTIME_DEPLOYMENT or "gpt-realtime"
+)
 # Deployment name of a transcription model (e.g. gpt-4o-mini-transcribe) for user-speech
 # transcripts in Azure realtime sessions. Empty leaves transcription off.
 AZURE_OPENAI_REALTIME_TRANSCRIBE_DEPLOYMENT: str = os.getenv("AZURE_OPENAI_REALTIME_TRANSCRIBE_DEPLOYMENT", "").strip()

@@ -9,6 +9,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from shared_logger import get_logger
+
+
+logger = get_logger(__name__)
+
 
 @dataclass(frozen=True)
 class ModelPricing:
@@ -44,13 +49,60 @@ MODEL_PRICING: dict[str, ModelPricing] = {
         audio_output_per_million=12.00,
         currency="USD",
     ),
-    # TODO: replace with actual Azure gpt-realtime pricing once confirmed.
-    "gpt-realtime": ModelPricing(
-        text_input_per_million=0.0,
-        text_output_per_million=0.0,
-        audio_input_per_million=0.0,
-        audio_output_per_million=0.0,
-        currency="USD",
+    # Azure OpenAI, Global Standard list prices from the Azure Retail Prices API
+    # (prices.azure.com), checked December 2026. Data Zone deployments cost about
+    # 10% more and Regional about 32% more. Cached input is billed lower but is
+    # counted here at the full input rate, so these are slight overestimates.
+    "gpt-realtime": ModelPricing(  # gpt-realtime 2025-08-28
+        text_input_per_million=4.00,
+        text_output_per_million=16.00,
+        audio_input_per_million=32.00,
+        audio_output_per_million=64.00,
+    ),
+    "gpt-realtime-1.5": ModelPricing(
+        text_input_per_million=4.00,
+        text_output_per_million=16.00,
+        audio_input_per_million=32.00,
+        audio_output_per_million=64.00,
+    ),
+    "gpt-realtime-2": ModelPricing(
+        text_input_per_million=4.00,
+        text_output_per_million=24.00,
+        audio_input_per_million=32.00,
+        audio_output_per_million=64.00,
+    ),
+    "gpt-realtime-2.1": ModelPricing(
+        text_input_per_million=4.00,
+        text_output_per_million=24.00,
+        audio_input_per_million=32.00,
+        audio_output_per_million=64.00,
+    ),
+    "gpt-realtime-mini": ModelPricing(
+        text_input_per_million=0.60,
+        text_output_per_million=2.40,
+        audio_input_per_million=10.00,
+        audio_output_per_million=20.00,
+    ),
+    "gpt-realtime-2.1-mini": ModelPricing(
+        text_input_per_million=0.60,
+        text_output_per_million=2.40,
+        audio_input_per_million=10.00,
+        audio_output_per_million=20.00,
+    ),
+    "gpt-4o-mini-realtime": ModelPricing(  # gpt-4o-mini-realtime-preview 2024-12-15
+        text_input_per_million=0.60,
+        text_output_per_million=2.40,
+        audio_input_per_million=10.00,
+        audio_output_per_million=20.00,
+    ),
+    # Chat models (reports, hints, and the Devnagri voice pipeline's LLM).
+    "gpt-4o-mini": ModelPricing(
+        text_input_per_million=0.15,
+        text_output_per_million=0.60,
+    ),
+    "gpt-4.1-mini": ModelPricing(
+        text_input_per_million=0.40,
+        text_output_per_million=1.60,
     ),
 }
 
@@ -59,8 +111,20 @@ DEFAULT_PRICING = ModelPricing()
 
 
 def get_model_pricing(model: str) -> ModelPricing:
-    """Return configured pricing for a model, or zero pricing if unknown."""
-    return MODEL_PRICING.get(model, DEFAULT_PRICING)
+    """Return configured pricing for a model, or zero pricing if unknown.
+
+    Azure records deployment names, which often carry the model name with a
+    prefix or version (e.g. "slc-gpt-4o-mini-2024-07-18"), so when there is no
+    exact match the longest model name contained in it is used.
+    """
+    name = (model or "").strip().lower()
+    if name in MODEL_PRICING:
+        return MODEL_PRICING[name]
+    matches = [key for key in MODEL_PRICING if key in name]
+    if matches:
+        return MODEL_PRICING[max(matches, key=len)]
+    logger.warning("No price configured for model %r; its cost is recorded as 0", model)
+    return DEFAULT_PRICING
 
 
 def calculate_model_cost(
